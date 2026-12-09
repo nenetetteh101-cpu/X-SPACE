@@ -1,15 +1,16 @@
 /**
- * SQLite schema, inlined so the server bundle never reads files at runtime.
- * `db/schema.sql` mirrors this exactly for CLI use; a test enforces parity.
+ * Postgres schema (Neon), inlined so the server bundle never reads files at
+ * runtime. `db/schema.sql` mirrors this exactly for CLI use; a test enforces
+ * parity. Applied idempotently on first database access (see client.ts).
  */
 export const SCHEMA_SQL = `
--- X-Pace relational schema (SQLite).
+-- X-Pace relational schema (Postgres / Neon).
 -- Applied idempotently on first database access (see lib/server/db/client.ts).
 -- Money is stored as integer minor units (pesewas). Timestamps are ISO 8601.
 
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
-  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email         TEXT NOT NULL,
   name          TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'tenant',
   password_hash TEXT,
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS agreements (
   updated_at   TEXT NOT NULL
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
 CREATE INDEX IF NOT EXISTS idx_rooms_state     ON rooms(state);
 CREATE INDEX IF NOT EXISTS idx_rooms_landlord  ON rooms(landlord_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_room   ON bookings(room_id);

@@ -28,7 +28,8 @@ function backTo(request: Request, intent: Intent, reason: string) {
  * without OAuth credentials. Never reached in production.
  */
 async function devDemoSignIn(request: Request) {
-  const user = await getAuthService().loginWithGoogle({
+  const auth = await getAuthService();
+  const user = await auth.loginWithGoogle({
     sub: "dev-demo-google",
     email: "demo.google@xpace.local",
     name: "Google Demo",

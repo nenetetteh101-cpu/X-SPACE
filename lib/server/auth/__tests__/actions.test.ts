@@ -1,14 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthService } from "@/lib/core/auth";
+import { PgUserStore } from "@/lib/server/db/pg-user-store";
+import { openTestDatabase, type TestDb } from "@/lib/server/db/testing";
 
 // Shared request-scoped cookie jar + redirect sentinel, hoisted so the module
 // mocks below can close over them.
-const { jar, REDIRECT } = vi.hoisted(() => ({
+const { jar, REDIRECT, holder } = vi.hoisted(() => ({
   jar: new Map<string, string>(),
   REDIRECT: Symbol("redirect"),
+  holder: { service: null as unknown },
 }));
 
 vi.mock("next/headers", () => ({
@@ -30,12 +30,17 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+// The action imports `getAuthService()` from ./instance; back it with the
+// in-process Postgres from this test instead of the Neon connection.
+vi.mock("@/lib/server/auth/instance", () => ({
+  getAuthService: async () => holder.service,
+}));
+
 type CreateActions = typeof import("@/lib/server/auth/actions");
 
-let dataDir: string;
+let db: TestDb;
 
-async function loadActions(): Promise<CreateActions> {
-  vi.resetModules();
+function loadActions(): Promise<CreateActions> {
   return import("@/lib/server/auth/actions");
 }
 
@@ -52,16 +57,20 @@ function catchRedirect(error: unknown): string | undefined {
   return undefined;
 }
 
+function newService(): AuthService {
+  return new AuthService(new PgUserStore(db));
+}
+
 beforeEach(async () => {
   jar.clear();
-  dataDir = await mkdtemp(join(tmpdir(), "xp-auth-"));
-  vi.stubEnv("XP_DATA_DIR", dataDir);
+  db = await openTestDatabase({ seed: false });
+  holder.service = newService();
   vi.stubEnv("AUTH_SECRET", "test-secret-at-least-16-characters");
 });
 
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await rm(dataDir, { recursive: true, force: true });
+  await db.close();
 });
 
 const signupFields = {
@@ -87,11 +96,11 @@ describe("signupAction", () => {
     expect(redirectTo).toBe("/dashboard");
     expect(jar.get("xp_session")).toBeTruthy();
 
-    const db = new DatabaseSync(join(dataDir, "xpace.db"));
-    const stored = db
-      .prepare("SELECT email, password_hash, role FROM users")
-      .all() as Array<{ email: string; password_hash: string; role: string }>;
-    db.close();
+    const stored = await db.query<{
+      email: string;
+      password_hash: string;
+      role: string;
+    }>("SELECT email, password_hash, role FROM users");
     expect(stored).toHaveLength(1);
     expect(stored[0].email).toBe("ama@example.com");
     expect(stored[0].role).toBe("tenant");
@@ -172,26 +181,19 @@ describe("loginAction", () => {
 });
 
 describe("persistence", () => {
-  it("can log in through a brand-new service instance (simulated restart)", async () => {
+  it("can log in through a brand-new service instance", async () => {
     const { signupAction } = await loadActions();
     await expect(
       signupAction({}, formData(signupFields)),
     ).rejects.toBeDefined();
 
-    // Fresh module registry re-reads XP_DATA_DIR from disk via a new store.
-    vi.resetModules();
-    const { AuthService } = await import("@/lib/core/auth/auth-service");
-    const { openDatabase } = await import("@/lib/server/db/client");
-    const { SqliteUserStore } = await import("@/lib/server/db/sqlite-user-store");
-    const db = openDatabase(join(dataDir, "xpace.db"), { seed: false });
-    const service = new AuthService(new SqliteUserStore(db));
-
+    // A separate service over the same database authenticates the account.
+    const service = newService();
     const user = await service.logIn({
       email: "ama@example.com",
       password: "secret123",
     });
     expect(user.email).toBe("ama@example.com");
-    db.close();
   });
 });
 
@@ -201,7 +203,7 @@ describe("logoutAction", () => {
     await expect(
       signupAction({}, formData(signupFields)),
     ).rejects.toBeDefined();
-    expect(jar.has("xp_session")).toBe(true);
+    expect(jar.get("xp_session")).toBeTruthy();
 
     let redirectTo: string | undefined;
     try {

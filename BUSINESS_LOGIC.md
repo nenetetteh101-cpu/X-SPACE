@@ -27,9 +27,9 @@ later wired to any persistence layer.
   computed once.
 - **Advance** — 50% of the tenant-facing rent total; balance is the remainder.
 - **No double-booking** — a room can only be held by one booking at a time;
-  `tryHold` is atomic (the in-memory store and the SQLite adapter's conditional
-  `UPDATE ... WHERE state = 'available'` both guarantee this). Stale holds expire
-  and free the room.
+  `tryHold` is atomic (the in-memory store and the Postgres adapter's conditional
+  `UPDATE ... WHERE state = 'available' RETURNING id` both guarantee this). Stale
+  holds expire and free the room.
 - **Idempotent payments** — replaying a provider event id is a no-op; events that
   move a payment backwards are rejected.
 - **Agreements finalize only when both parties sign**, and any tampering with the
@@ -67,7 +67,7 @@ npm run typecheck
 npm run build
 ```
 
-20 suites / 129 tests cover the domain modules above plus the SQLite adapters,
+20 suites / 129 tests cover the domain modules above plus the Postgres adapters,
 the end-to-end booking service and the X-Pace AI layer (see `BACKEND.md`, `AI.md`).
 
 ## HTTP surface
@@ -89,9 +89,6 @@ the end-to-end booking service and the X-Pace AI layer (see `BACKEND.md`, `AI.md
 
 ## Not built yet (next)
 
-- Postgres/Prisma adapters for a multi-instance deployment. The repository
-  interfaces are in place (`UserStore`, `BookingStore`); the SQLite adapters can
-  be swapped without touching domain code.
 - Ghana Card verification provider adapter (verification machine is ready).
 - Payment/escrow partner adapter (the current payment step is simulated) and the
   notifications queue (email/SMS).

@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { BookingRecord } from "@/lib/core/booking";
 import type { Agreement } from "@/lib/core/agreements";
 import type {
@@ -7,6 +6,7 @@ import type {
   PaymentMethod,
 } from "@/lib/core/payments";
 import type { BookingState, PaymentState } from "@/lib/core/workflows";
+import type { Db } from "./client";
 
 type Row = Record<string, unknown>;
 
@@ -60,28 +60,28 @@ function rowToBookingView(row: Row): BookingView {
   };
 }
 
-export function listBookingsForUser(
-  db: DatabaseSync,
+export async function listBookingsForUser(
+  db: Db,
   userId: string,
-): BookingView[] {
-  const rows = db
-    .prepare(
-      `${BOOKING_VIEW_SELECT}
-        WHERE b.tenant_id = ? OR b.landlord_id = ?
-        ORDER BY b.requested_at DESC, b.id`,
-    )
-    .all(userId, userId) as Row[];
+): Promise<BookingView[]> {
+  const rows = await db.query<Row>(
+    `${BOOKING_VIEW_SELECT}
+      WHERE b.tenant_id = $1 OR b.landlord_id = $1
+      ORDER BY b.requested_at DESC, b.id`,
+    [userId],
+  );
   return rows.map(rowToBookingView);
 }
 
-export function getBookingView(
-  db: DatabaseSync,
+export async function getBookingView(
+  db: Db,
   bookingId: string,
-): BookingView | undefined {
-  const row = db
-    .prepare(`${BOOKING_VIEW_SELECT} WHERE b.id = ?`)
-    .get(bookingId) as Row | undefined;
-  return row ? rowToBookingView(row) : undefined;
+): Promise<BookingView | undefined> {
+  const rows = await db.query<Row>(
+    `${BOOKING_VIEW_SELECT} WHERE b.id = $1`,
+    [bookingId],
+  );
+  return rows[0] ? rowToBookingView(rows[0]) : undefined;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -98,48 +98,48 @@ export interface PaymentRecord {
   updatedAt: string;
 }
 
-export function createPayment(
-  db: DatabaseSync,
+export async function createPayment(
+  db: Db,
   payment: PaymentRecord,
-): void {
-  db.prepare(
+): Promise<void> {
+  await db.query(
     `INSERT INTO payments
        (id, booking_id, method, state, amount_minor, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    payment.id,
-    payment.bookingId,
-    payment.method,
-    payment.state,
-    payment.amountMinor,
-    payment.createdAt,
-    payment.updatedAt,
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      payment.id,
+      payment.bookingId,
+      payment.method,
+      payment.state,
+      payment.amountMinor,
+      payment.createdAt,
+      payment.updatedAt,
+    ],
   );
 }
 
-export function updatePaymentState(
-  db: DatabaseSync,
+export async function updatePaymentState(
+  db: Db,
   paymentId: string,
   state: PaymentState,
   updatedAt: string,
-): void {
-  db.prepare("UPDATE payments SET state = ?, updated_at = ? WHERE id = ?").run(
-    state,
-    updatedAt,
-    paymentId,
+): Promise<void> {
+  await db.query(
+    "UPDATE payments SET state = $1, updated_at = $2 WHERE id = $3",
+    [state, updatedAt, paymentId],
   );
 }
 
-export function getLatestPayment(
-  db: DatabaseSync,
+export async function getLatestPayment(
+  db: Db,
   bookingId: string,
-): PaymentRecord | undefined {
-  const row = db
-    .prepare(
-      `SELECT * FROM payments WHERE booking_id = ?
-        ORDER BY created_at DESC LIMIT 1`,
-    )
-    .get(bookingId) as Row | undefined;
+): Promise<PaymentRecord | undefined> {
+  const rows = await db.query<Row>(
+    `SELECT * FROM payments WHERE booking_id = $1
+      ORDER BY created_at DESC LIMIT 1`,
+    [bookingId],
+  );
+  const row = rows[0];
   if (!row) return undefined;
   return {
     id: String(row.id),
@@ -152,23 +152,26 @@ export function getLatestPayment(
   };
 }
 
-export function recordPaymentEvent(
-  db: DatabaseSync,
+export async function recordPaymentEvent(
+  db: Db,
   event: PaymentEvent,
-): void {
-  db.prepare(
-    `INSERT OR IGNORE INTO payment_events (event_id, payment_id, type, occurred_at)
-     VALUES (?, ?, ?, ?)`,
-  ).run(event.id, event.paymentId, event.type, event.occurredAt);
+): Promise<void> {
+  await db.query(
+    `INSERT INTO payment_events (event_id, payment_id, type, occurred_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (event_id) DO NOTHING`,
+    [event.id, event.paymentId, event.type, event.occurredAt],
+  );
 }
 
-export function listPaymentEventIds(
-  db: DatabaseSync,
+export async function listPaymentEventIds(
+  db: Db,
   paymentId: string,
-): string[] {
-  const rows = db
-    .prepare("SELECT event_id FROM payment_events WHERE payment_id = ?")
-    .all(paymentId) as Row[];
+): Promise<string[]> {
+  const rows = await db.query<Row>(
+    "SELECT event_id FROM payment_events WHERE payment_id = $1",
+    [paymentId],
+  );
   return rows.map((row) => String(row.event_id));
 }
 
@@ -176,37 +179,43 @@ export function listPaymentEventIds(
 /* Agreements                                                                 */
 /* -------------------------------------------------------------------------- */
 
-export function saveAgreement(db: DatabaseSync, agreement: Agreement): void {
+export async function saveAgreement(
+  db: Db,
+  agreement: Agreement,
+): Promise<void> {
   const now = new Date().toISOString();
-  db.prepare(
+  await db.query(
     `INSERT INTO agreements
        (id, booking_id, state, content, content_hash, signatures, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (id) DO UPDATE SET
        state = excluded.state,
        content = excluded.content,
        content_hash = excluded.content_hash,
        signatures = excluded.signatures,
        updated_at = excluded.updated_at`,
-  ).run(
-    agreement.id,
-    agreement.bookingId,
-    agreement.state,
-    JSON.stringify(agreement.content),
-    agreement.contentHash,
-    JSON.stringify(agreement.signatures),
-    now,
-    now,
+    [
+      agreement.id,
+      agreement.bookingId,
+      agreement.state,
+      JSON.stringify(agreement.content),
+      agreement.contentHash,
+      JSON.stringify(agreement.signatures),
+      now,
+      now,
+    ],
   );
 }
 
-export function getAgreementByBooking(
-  db: DatabaseSync,
+export async function getAgreementByBooking(
+  db: Db,
   bookingId: string,
-): Agreement | undefined {
-  const row = db
-    .prepare("SELECT * FROM agreements WHERE booking_id = ?")
-    .get(bookingId) as Row | undefined;
+): Promise<Agreement | undefined> {
+  const rows = await db.query<Row>(
+    "SELECT * FROM agreements WHERE booking_id = $1",
+    [bookingId],
+  );
+  const row = rows[0];
   if (!row) return undefined;
   return {
     id: String(row.id),

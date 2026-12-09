@@ -1,23 +1,24 @@
 # X-Pace backend
 
-The backend is a **SQLite database** accessed through small repository adapters,
-with the business rules kept in framework-free `lib/core/` modules. Auth,
-sessions, room listings, bookings, payments and agreements are all wired to real
-storage and exposed through Server Actions / Route Handlers.
+The backend is a **Postgres database (Neon)** accessed through small repository
+adapters, with the business rules kept in framework-free `lib/core/` modules.
+Auth, sessions, room listings, bookings, payments and agreements are all wired to
+real storage and exposed through Server Actions / Route Handlers.
 
 ## Architecture
 
 ```
 lib/core/*                  pure domain logic (no Next.js, no DB) — 88 tests
-lib/server/db/*             SQLite adapters + schema + seed
+lib/server/db/*             Postgres adapters + schema + seed
 lib/server/auth/*           sessions, current user, login/signup actions
 lib/server/bookings/*       booking/payment orchestration + server actions
 lib/server/ai/*             X-Pace AI (NVIDIA): config, prompt, streaming, rate limit
 app/*                       UI pages and API routes
 ```
 
-The domain only talks to interfaces (`UserStore`, `BookingStore`), so the SQLite
-layer can be replaced (e.g. Postgres/Prisma) without changing business rules.
+The domain only talks to interfaces (`UserStore`, `BookingStore`), so the
+storage layer can be replaced without changing business rules. Production uses
+Neon over HTTP (`@neondatabase/serverless`); tests run the same SQL on PGlite.
 
 ## Data model
 
@@ -34,18 +35,21 @@ fails if they drift).
 | `agreements` | Versioned content hash + e-signature records per booking |
 
 Money is always integer **minor units (pesewas)**. Timestamps are ISO 8601.
-Foreign keys are enforced and the database runs in WAL mode.
+Foreign keys are enforced; uniqueness on email is case-insensitive via a
+`lower(email)` unique index.
 
 ## Where data lives
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `XP_DATA_DIR` | `./.data` | Directory holding the database |
-| `XP_DB_PATH` | `<XP_DATA_DIR>/xpace.db` | Full database path |
+| `DATABASE_URL` | — (required) | Neon Postgres connection string |
 | `XP_SEED` | dev-only | `true` forces seeding, `false` disables it |
 
+The app applies `db/schema.sql` idempotently on first database access, so a
+fresh Neon database is ready on the first request. To apply it manually:
+
 ```bash
-npm run db:reset   # delete the local database; recreated + reseeded on next request
+npm run db:push   # applies db/schema.sql to DATABASE_URL
 ```
 
 In development the database seeds **8 demo rooms** and **8 landlord accounts** on
@@ -53,12 +57,9 @@ first use. Seeded landlords (e.g. `ama.landlord@xpace.local`) share the demo
 password **`XpaceDemo123`**. Seeding is skipped in tests and production unless
 `XP_SEED=true`.
 
-Accounts from the old JSON store (`.data/users.json`) are imported automatically
-the first time the SQLite `users` table is empty, so existing logins keep working.
-
 ## Booking + payment flow
 
-`lib/server/bookings/service.ts` orchestrates the domain machines against SQLite:
+`lib/server/bookings/service.ts` orchestrates the domain machines against Postgres:
 
 ```
 tenant requests   requested      room: available -> on_request (15-min hold)
@@ -115,21 +116,22 @@ npm run typecheck
 npm run build
 ```
 
-Coverage includes: SQLite user/booking stores, schema parity, the full
+Coverage includes: Postgres user/booking stores (PGlite), schema parity, the full
 request → accept → pay → confirm flow, double-booking protection, room release on
 cancel/reject, and RBAC rejections, plus AI input validation, prompt grounding,
 SSE parsing, inventory search (area/budget/bedrooms/category/amenities) and rate
 limiting, and all pure domain suites.
 
-## Moving to Postgres/Prisma
+## Deployment
 
-1. Add a Prisma schema mirroring `db/schema.sql` (same columns/constraints).
-2. Implement `UserStore` (`lib/core/auth/user-store.ts`) and `BookingStore`
-   (`lib/core/booking.ts`) with Prisma. Keep `tryHold` a single conditional
-   `UPDATE ... WHERE state = 'available'` (or a transaction with a row lock).
-3. Swap the adapters in `lib/server/auth/instance.ts` and
-   `lib/server/bookings/service.ts`.
-4. Re-point the read queries in `lib/server/db/rooms.ts` and
-   `lib/server/db/bookings-repo.ts`.
+The app targets Vercel + Neon. See `DEPLOY.md` for creating the database, setting
+`DATABASE_URL`/`AUTH_SECRET`, first-boot seeding and Google OAuth redirects.
 
-Nothing in `lib/core/` changes.
+## Extending storage
+
+The repository functions in `lib/server/db/rooms.ts` and
+`lib/server/db/bookings-repo.ts`, plus the `UserStore`/`BookingStore` adapters,
+are the only code that knows SQL. To add a table, update `db/schema.sql` and
+`lib/server/db/schema.ts` together (a test enforces parity). Keep the
+double-booking guard a single conditional `UPDATE ... WHERE state = 'available'
+RETURNING id` so it stays atomic across serverless instances.

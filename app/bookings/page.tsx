@@ -93,7 +93,8 @@ export default async function BookingsPage({
   if (!user) redirect("/login");
 
   const query = await searchParams;
-  const bookings = listBookingsForUser(getDb(), user.id);
+  const db = await getDb();
+  const bookings = await listBookingsForUser(db, user.id);
   const flashKey = Object.keys(FLASH).find((key) => query[key as keyof typeof query]);
 
   return (

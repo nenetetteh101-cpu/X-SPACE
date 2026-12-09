@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./client";
 
 /**
  * Demo landlord password: `XpaceDemo123` (scrypt hash, precomputed at build time
@@ -179,48 +179,49 @@ const SEED_ROOMS: SeedRoom[] = [
 ];
 
 /** Seeds demo rooms + landlord accounts the first time the database is empty. */
-export function seedIfEmpty(db: DatabaseSync): void {
-  const count = db
-    .prepare("SELECT COUNT(*) AS c FROM rooms")
-    .get() as { c: number | bigint } | undefined;
-  if (count && Number(count.c) > 0) return;
-
-  const insertUser = db.prepare(
-    `INSERT OR IGNORE INTO users
-       (id, email, name, role, password_hash, google_sub, landlord_code, created_at)
-     VALUES (?, ?, ?, 'landlord', ?, NULL, ?, ?)`,
+export async function seedIfEmpty(db: Db): Promise<void> {
+  const count = await db.query<{ c: string | number }>(
+    "SELECT COUNT(*) AS c FROM rooms",
   );
-  const insertRoom = db.prepare(
-    `INSERT OR IGNORE INTO rooms
-       (id, landlord_id, title, description, category, location, region,
-        image_url, image_alt, monthly_rent_minor, beds, baths, state, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?)`,
-  );
+  if (count[0] && Number(count[0].c) > 0) return;
 
   const now = Date.now();
   for (const room of SEED_ROOMS) {
-    insertUser.run(
-      room.landlordId,
-      room.landlordEmail,
-      room.landlordName,
-      DEMO_PASSWORD_HASH,
-      room.landlordCode,
-      new Date(now).toISOString(),
+    await db.query(
+      `INSERT INTO users
+         (id, email, name, role, password_hash, google_sub, landlord_code, created_at)
+       VALUES ($1, $2, $3, 'landlord', $4, NULL, $5, $6)
+       ON CONFLICT DO NOTHING`,
+      [
+        room.landlordId,
+        room.landlordEmail,
+        room.landlordName,
+        DEMO_PASSWORD_HASH,
+        room.landlordCode,
+        new Date(now).toISOString(),
+      ],
     );
-    insertRoom.run(
-      room.id,
-      room.landlordId,
-      room.title,
-      room.description,
-      room.category,
-      room.location,
-      room.region,
-      room.image,
-      room.alt,
-      room.baseMonthlyRentMinor,
-      room.beds,
-      room.baths,
-      new Date(now - room.daysAgo * 86_400_000).toISOString(),
+    await db.query(
+      `INSERT INTO rooms
+         (id, landlord_id, title, description, category, location, region,
+          image_url, image_alt, monthly_rent_minor, beds, baths, state, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'available', $13)
+       ON CONFLICT DO NOTHING`,
+      [
+        room.id,
+        room.landlordId,
+        room.title,
+        room.description,
+        room.category,
+        room.location,
+        room.region,
+        room.image,
+        room.alt,
+        room.baseMonthlyRentMinor,
+        room.beds,
+        room.baths,
+        new Date(now - room.daysAgo * 86_400_000).toISOString(),
+      ],
     );
   }
 }

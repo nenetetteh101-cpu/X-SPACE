@@ -1,9 +1,18 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import type { StoredUser } from "@/lib/core/auth";
+import { neon } from "@neondatabase/serverless";
 import { SCHEMA_SQL } from "./schema";
 import { seedIfEmpty } from "./seed";
+
+/**
+ * Minimal, driver-agnostic query interface. Production runs on Neon Postgres
+ * over HTTP (`@neondatabase/serverless`); tests run on PGlite (see testing.ts).
+ * Queries use Postgres `$1`, `$2` placeholders and return plain row objects.
+ */
+export interface Db {
+  query<T = Record<string, unknown>>(
+    text: string,
+    params?: unknown[],
+  ): Promise<T[]>;
+}
 
 function seedEnabled(): boolean {
   if (process.env.XP_SEED === "true") return true;
@@ -12,103 +21,51 @@ function seedEnabled(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
 }
 
-export interface OpenDatabaseOptions {
-  /** Seed demo landlords and rooms. Defaults to dev-only. */
-  seed?: boolean;
-  /**
-   * Import accounts from the legacy JSON store (`users.json`) the first time the
-   * users table is empty. Defaults to `users.json` next to the database file.
-   * Pass `null` to disable.
-   */
-  migrateJsonPath?: string | null;
+/** Applies the schema one statement at a time (HTTP drivers reject batches). */
+export async function applySchema(db: Db): Promise<void> {
+  const statements = SCHEMA_SQL.split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+  for (const statement of statements) {
+    try {
+      await db.query(statement);
+    } catch {
+      // Two cold-start instances can race on CREATE ... IF NOT EXISTS; the
+      // loser sees the object created by the winner, so a retry is a no-op.
+      await db.query(statement);
+    }
+  }
 }
 
-/**
- * Optional one-time import of accounts from the previous JSON store, so local
- * accounts survive the switch to SQLite. Best-effort: malformed files are
- * ignored. Dev/deployment convenience only.
- */
-function migrateLegacyUsers(db: DatabaseSync, jsonPath: string | undefined): void {
-  if (!jsonPath || !existsSync(jsonPath)) return;
+let cached: Promise<Db> | null = null;
 
-  const row = db.prepare("SELECT COUNT(*) AS c FROM users").get() as
-    | { c: number | bigint }
-    | undefined;
-  if (row && Number(row.c) > 0) return;
-
-  let users: StoredUser[];
-  try {
-    users = JSON.parse(
-      readFileSync(/*turbopackIgnore: true*/ jsonPath, "utf8"),
-    ) as StoredUser[];
-  } catch {
-    return;
-  }
-  if (!Array.isArray(users) || users.length === 0) return;
-
-  const insert = db.prepare(
-    `INSERT OR IGNORE INTO users
-       (id, email, name, role, password_hash, google_sub, landlord_code, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
-  );
-  for (const user of users) {
-    insert.run(
-      user.id,
-      user.email,
-      user.name,
-      user.role,
-      user.passwordHash ?? null,
-      user.googleSub ?? null,
-      user.createdAt,
+async function createDb(): Promise<Db> {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL is not set. Add your Neon Postgres connection string " +
+        "(Vercel → Project → Settings → Environment Variables).",
     );
   }
-}
 
-/**
- * Opens (or creates) a SQLite database, applies the schema idempotently and
- * optionally seeds demo data. Pass `":memory:"` for an isolated test database.
- */
-export function openDatabase(
-  filePath: string,
-  options: OpenDatabaseOptions = {},
-): DatabaseSync {
-  if (filePath !== ":memory:") {
-    mkdirSync(dirname(filePath), { recursive: true });
-  }
+  const sql = neon(url);
+  const db: Db = {
+    async query<T = Record<string, unknown>>(text: string, params: unknown[] = []) {
+      return (await sql.query(text, params)) as T[];
+    },
+  };
 
-  const db = new DatabaseSync(filePath, { timeout: 5_000 });
-  db.exec("PRAGMA foreign_keys = ON;");
-  if (filePath !== ":memory:") {
-    db.exec("PRAGMA journal_mode = WAL;");
-  }
-  db.exec(SCHEMA_SQL);
-
-  const migratePath =
-    options.migrateJsonPath === null
-      ? undefined
-      : (options.migrateJsonPath ??
-        (filePath === ":memory:"
-          ? undefined
-          : join(dirname(filePath), "users.json")));
-  migrateLegacyUsers(db, migratePath);
-
-  if (options.seed ?? seedEnabled()) {
-    seedIfEmpty(db);
-  }
-
+  await applySchema(db);
+  if (seedEnabled()) await seedIfEmpty(db);
   return db;
 }
 
-let cached: DatabaseSync | null = null;
-let cachedPath: string | null = null;
-
-/** Process-wide database handle used by the app at request time. */
-export function getDb(): DatabaseSync {
-  const dataDir = process.env.XP_DATA_DIR ?? join(process.cwd(), ".data");
-  const path = process.env.XP_DB_PATH ?? join(dataDir, "xpace.db");
-  if (cached && cachedPath === path) return cached;
-
-  cached = openDatabase(path);
-  cachedPath = path;
+/**
+ * Process-wide database handle used by the app at request time. The schema is
+ * applied once per process (idempotent) and demo data is seeded only when
+ * `XP_SEED=true` or in local development.
+ */
+export function getDb(): Promise<Db> {
+  cached ??= createDb();
   return cached;
 }

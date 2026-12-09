@@ -8,7 +8,7 @@ what to configure.
 
 - **Email + password signup and login** — no configuration needed.
   - Signup lets the user choose **Tenant** or **Landlord**.
-  - Accounts persist to the SQLite `users` table (`.data/xpace.db`, gitignored).
+  - Accounts persist to the Postgres `users` table (Neon; `DATABASE_URL`).
   - Sessions are signed HttpOnly cookies (`xp_session`, 7-day expiry).
 - **Google sign-in**
   - **With credentials** (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`): real
@@ -49,12 +49,10 @@ A generated `AUTH_SECRET` is already in `.env.local` for this workspace.
 - **`AUTH_SECRET`** — set to 32+ random bytes (16-char minimum enforced).
   Generate with:
   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-- **Storage** — accounts live in SQLite (`SqliteUserStore`) via
-  `lib/server/db/client.ts`. This is a solid single-instance backend; for
-  multiple app instances or managed Postgres, implement a Prisma-backed
-  `UserStore` (`lib/core/auth/user-store.ts` is the interface) and swap it in
-  `lib/server/auth/instance.ts`. Existing `.data/users.json` accounts are
-  imported automatically the first time the SQLite users table is empty.
+- **Storage** — accounts live in Postgres (`PgUserStore`) via
+  `lib/server/db/client.ts` and `DATABASE_URL`. This works across multiple
+  serverless instances (Vercel). `lib/core/auth/user-store.ts` is the interface;
+  the adapter is swapped in `lib/server/auth/instance.ts`.
 - **Google credentials** — required if you want the Google button in production.
 - **HTTPS** — the session cookie is automatically marked `Secure` in production.
 
@@ -63,7 +61,7 @@ A generated `AUTH_SECRET` is already in `.env.local` for this workspace.
 | Concern | Path |
 | --- | --- |
 | Domain logic (hashing, sessions, accounts) | `lib/core/auth/` |
-| SQLite database client + user adapter | `lib/server/db/client.ts`, `lib/server/db/sqlite-user-store.ts` |
+| Postgres database client + user adapter | `lib/server/db/client.ts`, `lib/server/db/pg-user-store.ts` |
 | Session/cookie helpers + current user | `lib/server/auth/context.ts` |
 | Server actions (login/signup/logout) | `lib/server/auth/actions.ts` |
 | Google OAuth start / callback | `app/api/auth/google/route.ts`, `.../callback/route.ts` |

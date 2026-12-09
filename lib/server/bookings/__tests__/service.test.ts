@@ -1,18 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { DatabaseSync } from "node:sqlite";
 import {
   ForbiddenError,
   RoomUnavailableError,
 } from "@/lib/core/booking";
 import type { StoredUser } from "@/lib/core/auth";
-import { openDatabase } from "@/lib/server/db/client";
 import {
   getAgreementByBooking,
   getLatestPayment,
 } from "@/lib/server/db/bookings-repo";
+import { PgUserStore } from "@/lib/server/db/pg-user-store";
 import { getRoom } from "@/lib/server/db/rooms";
-import { SqliteUserStore } from "@/lib/server/db/sqlite-user-store";
+import { openTestDatabase, type TestDb } from "@/lib/server/db/testing";
 import {
   acceptBooking,
   cancelBooking,
@@ -21,7 +20,7 @@ import {
   requestBooking,
 } from "@/lib/server/bookings/service";
 
-let db: DatabaseSync;
+let db: TestDb;
 let tenantId: string;
 
 async function seedTenant(): Promise<void> {
@@ -34,61 +33,61 @@ async function seedTenant(): Promise<void> {
     passwordHash: null,
     createdAt: new Date().toISOString(),
   };
-  await new SqliteUserStore(db).create(tenant);
+  await new PgUserStore(db).create(tenant);
 }
 
 beforeEach(async () => {
-  db = openDatabase(":memory:", { seed: true });
+  db = await openTestDatabase({ seed: true });
   await seedTenant();
 });
 
 describe("booking service", () => {
-  it("runs the full request -> accept -> pay -> confirm flow", () => {
-    const room = getRoom(db, "kumasi-modern-apartment");
+  it("runs the full request -> accept -> pay -> confirm flow", async () => {
+    const room = await getRoom(db, "kumasi-modern-apartment");
     expect(room).toBeDefined();
 
-    const requested = requestBooking(db, {
+    const requested = await requestBooking(db, {
       actorId: tenantId,
       role: "tenant",
       roomId: room!.id,
       months: 12,
     });
     expect(requested.state).toBe("requested");
-    expect(getRoom(db, room!.id)?.state).toBe("on_request");
+    expect((await getRoom(db, room!.id))?.state).toBe("on_request");
 
     // The tenant cannot accept their own request.
-    expect(() =>
+    await expect(
       acceptBooking(db, {
         actorId: tenantId,
         role: "tenant",
         bookingId: requested.id,
       }),
-    ).toThrow(ForbiddenError);
+    ).rejects.toThrow(ForbiddenError);
 
-    const accepted = acceptBooking(db, {
+    const accepted = await acceptBooking(db, {
       actorId: room!.landlordId,
       role: "landlord",
       bookingId: requested.id,
     });
     expect(accepted.state).toBe("agreement_pending");
     expect(accepted.landlordId).toBe(room!.landlordId);
-    expect(getRoom(db, room!.id)?.state).toBe("reserved");
+    expect((await getRoom(db, room!.id))?.state).toBe("reserved");
 
-    const agreement = getAgreementByBooking(db, requested.id);
+    const agreement = await getAgreementByBooking(db, requested.id);
     expect(agreement?.state).toBe("approved");
     expect(agreement?.signatures).toHaveLength(1);
 
     // Only the tenant can pay.
-    expect(() =>
+    await expect(
       payBooking(db, {
         actorId: room!.landlordId,
         role: "landlord",
         bookingId: requested.id,
         method: "momo",
       }),
-    ).toThrow(ForbiddenError);
+    ).rejects.toThrow(ForbiddenError);
 
-    const paid = payBooking(db, {
+    const paid = await payBooking(db, {
       actorId: tenantId,
       role: "tenant",
       bookingId: requested.id,
@@ -96,18 +95,18 @@ describe("booking service", () => {
     });
     expect(paid.state).toBe("confirmed");
     expect(paid.paymentState).toBe("held");
-    expect(getRoom(db, room!.id)?.state).toBe("booked");
+    expect((await getRoom(db, room!.id))?.state).toBe("booked");
 
-    const payment = getLatestPayment(db, requested.id);
+    const payment = await getLatestPayment(db, requested.id);
     expect(payment?.state).toBe("held");
     expect(payment?.amountMinor).toBeGreaterThan(0);
 
-    const finalAgreement = getAgreementByBooking(db, requested.id);
+    const finalAgreement = await getAgreementByBooking(db, requested.id);
     expect(finalAgreement?.state).toBe("finalized");
     expect(finalAgreement?.signatures).toHaveLength(2);
 
     // Paying again is idempotent.
-    const replay = payBooking(db, {
+    const replay = await payBooking(db, {
       actorId: tenantId,
       role: "tenant",
       bookingId: requested.id,
@@ -116,73 +115,73 @@ describe("booking service", () => {
     expect(replay.state).toBe("confirmed");
   });
 
-  it("blocks double-booking an unavailable room", () => {
-    const room = getRoom(db, "east-legon-family-home")!;
-    requestBooking(db, {
+  it("blocks double-booking an unavailable room", async () => {
+    const room = (await getRoom(db, "east-legon-family-home"))!;
+    await requestBooking(db, {
       actorId: tenantId,
       role: "tenant",
       roomId: room.id,
       months: 12,
     });
 
-    expect(() =>
+    await expect(
       requestBooking(db, {
         actorId: tenantId,
         role: "tenant",
         roomId: room.id,
         months: 12,
       }),
-    ).toThrow(RoomUnavailableError);
+    ).rejects.toThrow(RoomUnavailableError);
   });
 
-  it("releases the room when a request is cancelled or rejected", () => {
-    const cancelRoom = getRoom(db, "tema-townhouse")!;
-    const cancelRequest = requestBooking(db, {
+  it("releases the room when a request is cancelled or rejected", async () => {
+    const cancelRoom = (await getRoom(db, "tema-townhouse"))!;
+    const cancelRequest = await requestBooking(db, {
       actorId: tenantId,
       role: "tenant",
       roomId: cancelRoom.id,
       months: 6,
     });
-    const cancelled = cancelBooking(db, {
+    const cancelled = await cancelBooking(db, {
       actorId: tenantId,
       role: "tenant",
       bookingId: cancelRequest.id,
     });
     expect(cancelled.state).toBe("cancelled");
-    expect(getRoom(db, cancelRoom.id)?.state).toBe("available");
+    expect((await getRoom(db, cancelRoom.id))?.state).toBe("available");
 
-    const rejectRoom = getRoom(db, "accra-studio")!;
-    const rejectRequest = requestBooking(db, {
+    const rejectRoom = (await getRoom(db, "accra-studio"))!;
+    const rejectRequest = await requestBooking(db, {
       actorId: tenantId,
       role: "tenant",
       roomId: rejectRoom.id,
       months: 12,
     });
-    const rejected = rejectBooking(db, {
+    const rejected = await rejectBooking(db, {
       actorId: rejectRoom.landlordId,
       role: "landlord",
       bookingId: rejectRequest.id,
     });
     expect(rejected.state).toBe("rejected");
-    expect(getRoom(db, rejectRoom.id)?.state).toBe("available");
+    expect((await getRoom(db, rejectRoom.id))?.state).toBe("available");
   });
 
-  it("refuses payment before the landlord accepts", () => {
-    const room = getRoom(db, "asokwa-duplex")!;
-    const requested = requestBooking(db, {
+  it("refuses payment before the landlord accepts", async () => {
+    const room = (await getRoom(db, "asokwa-duplex"))!;
+    const requested = await requestBooking(db, {
       actorId: tenantId,
       role: "tenant",
       roomId: room.id,
       months: 12,
     });
 
-    expect(() =>
+    await expect(
       payBooking(db, {
         actorId: tenantId,
         role: "tenant",
         bookingId: requested.id,
         method: "bank",
       }),
-    ).toThrow(/not ready for payment/);
+    ).rejects.toThrow(/not ready for payment/);
   });
 });

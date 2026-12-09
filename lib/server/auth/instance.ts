@@ -1,17 +1,12 @@
 import { AuthService } from "@/lib/core/auth";
 import { getDb } from "@/lib/server/db/client";
-import { SqliteUserStore } from "@/lib/server/db/sqlite-user-store";
-
-let cached: AuthService | null = null;
+import { PgUserStore } from "@/lib/server/db/pg-user-store";
 
 /**
- * Single AuthService instance backed by SQLite (`users` table).
- * Swap `SqliteUserStore` for a Prisma/Postgres `UserStore` later — the
- * `AuthService` depends only on the `UserStore` interface.
+ * Builds an AuthService backed by Postgres (`users` table). The store is cheap
+ * to construct, and `getDb()` caches the underlying connection, so there is no
+ * need to memoise the service across requests.
  */
-export function getAuthService(): AuthService {
-  if (!cached) {
-    cached = new AuthService(new SqliteUserStore(getDb()));
-  }
-  return cached;
+export async function getAuthService(): Promise<AuthService> {
+  return new AuthService(new PgUserStore(await getDb()));
 }

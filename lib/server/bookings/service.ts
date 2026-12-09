@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 import {
   BookingNotFoundError,
   BookingService,
@@ -23,6 +22,7 @@ import {
 import { computeQuote } from "@/lib/core/pricing";
 import { can, type Role } from "@/lib/core/rbac";
 import type { PaymentState } from "@/lib/core/workflows";
+import type { Db } from "@/lib/server/db/client";
 import {
   getAgreementByBooking,
   saveAgreement,
@@ -34,8 +34,8 @@ import {
   recordPaymentEvent,
   updatePaymentState,
 } from "@/lib/server/db/bookings-repo";
+import { PgBookingStore } from "@/lib/server/db/pg-booking-store";
 import { getRoom } from "@/lib/server/db/rooms";
-import { SqliteBookingStore } from "@/lib/server/db/sqlite-booking-store";
 
 const SIMULATED_PAYMENT_EVENTS = [
   "payment.pending",
@@ -43,19 +43,19 @@ const SIMULATED_PAYMENT_EVENTS = [
   "escrow.held",
 ] as const;
 
-function newBookingService(db: DatabaseSync): BookingService {
-  return new BookingService(new SqliteBookingStore(db));
+function newBookingService(db: Db): BookingService {
+  return new BookingService(new PgBookingStore(db));
 }
 
 function assertAllowed(role: Role, action: Parameters<typeof can>[1], message: string): void {
   if (!can(role, action)) throw new ForbiddenError(message);
 }
 
-function buildLandlordAgreement(
-  db: DatabaseSync,
+async function buildLandlordAgreement(
+  db: Db,
   booking: BookingRecord,
-): Agreement {
-  const room = getRoom(db, booking.roomId);
+): Promise<Agreement> {
+  const room = await getRoom(db, booking.roomId);
   const content = {
     bookingId: booking.id,
     roomId: booking.roomId,
@@ -88,17 +88,17 @@ export interface ActorContext {
 }
 
 /** Tenant requests a room: atomically holds it so it cannot be double-booked. */
-export function requestBooking(
-  db: DatabaseSync,
+export async function requestBooking(
+  db: Db,
   input: ActorContext & { roomId: string; months: number },
-): BookingRecord {
+): Promise<BookingRecord> {
   assertAllowed(
     input.role,
     "booking:request",
     "Only tenant accounts can request a booking.",
   );
 
-  const room = getRoom(db, input.roomId);
+  const room = await getRoom(db, input.roomId);
   if (!room || room.state !== "available") {
     throw new RoomUnavailableError(input.roomId);
   }
@@ -115,10 +115,10 @@ export function requestBooking(
 }
 
 /** Landlord accepts the request; a tenancy agreement draft is prepared. */
-export function acceptBooking(
-  db: DatabaseSync,
+export async function acceptBooking(
+  db: Db,
   input: ActorContext & { bookingId: string },
-): BookingView {
+): Promise<BookingView> {
   assertAllowed(
     input.role,
     "booking:accept",
@@ -126,43 +126,43 @@ export function acceptBooking(
   );
 
   const service = newBookingService(db);
-  service.accept(input.bookingId, input.actorId);
-  const booking = service.sendAgreement(input.bookingId);
+  await service.accept(input.bookingId, input.actorId);
+  const booking = await service.sendAgreement(input.bookingId);
 
-  if (!getAgreementByBooking(db, input.bookingId)) {
-    saveAgreement(db, buildLandlordAgreement(db, booking));
+  if (!(await getAgreementByBooking(db, input.bookingId))) {
+    await saveAgreement(db, await buildLandlordAgreement(db, booking));
   }
 
-  const view = getBookingView(db, input.bookingId);
+  const view = await getBookingView(db, input.bookingId);
   if (!view) throw new BookingNotFoundError(input.bookingId);
   return view;
 }
 
-export function rejectBooking(
-  db: DatabaseSync,
+export async function rejectBooking(
+  db: Db,
   input: ActorContext & { bookingId: string },
-): BookingView {
+): Promise<BookingView> {
   assertAllowed(
     input.role,
     "booking:reject",
     "Only the landlord can reject this booking.",
   );
   const service = newBookingService(db);
-  service.reject(input.bookingId, input.actorId);
+  await service.reject(input.bookingId, input.actorId);
   return requireView(db, input.bookingId);
 }
 
-export function cancelBooking(
-  db: DatabaseSync,
+export async function cancelBooking(
+  db: Db,
   input: ActorContext & { bookingId: string },
-): BookingView {
+): Promise<BookingView> {
   assertAllowed(
     input.role,
     "booking:cancel",
     "You cannot cancel this booking.",
   );
   const service = newBookingService(db);
-  service.cancel(input.bookingId, input.actorId);
+  await service.cancel(input.bookingId, input.actorId);
   return requireView(db, input.bookingId);
 }
 
@@ -171,22 +171,22 @@ export function cancelBooking(
  * (`initiated -> pending -> succeeded -> held`), finalises the agreement and
  * confirms the booking. No real money moves — see `BACKEND.md`.
  */
-export function payBooking(
-  db: DatabaseSync,
+export async function payBooking(
+  db: Db,
   input: ActorContext & {
     bookingId: string;
     method?: PaymentMethod;
   },
-): BookingView {
+): Promise<BookingView> {
   assertAllowed(
     input.role,
     "payment:initiate",
     "Only tenant accounts can pay for a booking.",
   );
 
-  const store = new SqliteBookingStore(db);
+  const store = new PgBookingStore(db);
   const service = newBookingService(db);
-  const booking = store.getBooking(input.bookingId);
+  const booking = await store.getBooking(input.bookingId);
   if (!booking) throw new BookingNotFoundError(input.bookingId);
   if (booking.tenantId !== input.actorId) {
     throw new ForbiddenError("Only the tenant can pay for this booking.");
@@ -201,16 +201,16 @@ export function payBooking(
     return requireView(db, input.bookingId);
   }
 
-  const room = getRoom(db, booking.roomId);
+  const room = await getRoom(db, booking.roomId);
   if (!room) throw new RoomUnavailableError(booking.roomId);
 
   // Walk the booking through the agreement step to payment.
   let current = booking;
   if (current.state === "agreement_pending") {
-    current = service.markSigned(input.bookingId);
+    current = await service.markSigned(input.bookingId);
   }
   if (current.state === "signed") {
-    current = service.awaitPayment(input.bookingId);
+    current = await service.awaitPayment(input.bookingId);
   }
   if (current.state !== "payment_pending") {
     throw new Error(
@@ -226,7 +226,7 @@ export function payBooking(
   const paymentId = randomUUID();
   const now = new Date().toISOString();
 
-  createPayment(db, {
+  await createPayment(db, {
     id: paymentId,
     bookingId: booking.id,
     method,
@@ -237,7 +237,7 @@ export function payBooking(
   });
 
   const seen = new ProcessedEventStore();
-  for (const id of listPaymentEventIds(db, paymentId)) seen.add(id);
+  for (const id of await listPaymentEventIds(db, paymentId)) seen.add(id);
 
   let state: PaymentState = "initiated";
   for (const type of SIMULATED_PAYMENT_EVENTS) {
@@ -250,35 +250,35 @@ export function payBooking(
     const result = processPaymentEvent(state, event, seen);
     state = result.state;
     if (result.applied) {
-      recordPaymentEvent(db, event);
-      updatePaymentState(db, paymentId, state, new Date().toISOString());
+      await recordPaymentEvent(db, event);
+      await updatePaymentState(db, paymentId, state, new Date().toISOString());
     }
   }
 
   // Finalise the agreement once the tenant has paid (landlord signed on accept).
-  const agreement = getAgreementByBooking(db, booking.id);
+  const agreement = await getAgreementByBooking(db, booking.id);
   if (agreement && agreement.state === "approved") {
     const signed = signAgreement(agreement, {
       party: "tenant",
       signerId: booking.tenantId,
       evidence: `payment:${paymentId}`,
     });
-    saveAgreement(db, signed);
+    await saveAgreement(db, signed);
   }
 
-  service.confirm(booking.id);
+  await service.confirm(booking.id);
   return requireView(db, booking.id);
 }
 
-export function bookingPaymentState(
-  db: DatabaseSync,
+export async function bookingPaymentState(
+  db: Db,
   bookingId: string,
-): PaymentState | null {
-  return getLatestPayment(db, bookingId)?.state ?? null;
+): Promise<PaymentState | null> {
+  return (await getLatestPayment(db, bookingId))?.state ?? null;
 }
 
-function requireView(db: DatabaseSync, bookingId: string): BookingView {
-  const view = getBookingView(db, bookingId);
+async function requireView(db: Db, bookingId: string): Promise<BookingView> {
+  const view = await getBookingView(db, bookingId);
   if (!view) throw new BookingNotFoundError(bookingId);
   return view;
 }

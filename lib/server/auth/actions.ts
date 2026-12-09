@@ -23,7 +23,8 @@ export async function loginAction(
   }
 
   try {
-    const user = await getAuthService().logIn({ email, password });
+    const auth = await getAuthService();
+    const user = await auth.logIn({ email, password });
     await createSession(user);
   } catch (error) {
     if (error instanceof AuthError) return { error: error.message };
@@ -56,7 +57,8 @@ export async function signupAction(
   }
 
   try {
-    const user = await getAuthService().signUp({
+    const auth = await getAuthService();
+    const user = await auth.signUp({
       firstName,
       lastName,
       email,

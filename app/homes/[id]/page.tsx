@@ -44,7 +44,8 @@ export default async function RoomPage({
 
   const { id } = await params;
   const { error } = await searchParams;
-  const room = getRoom(getDb(), id);
+  const db = await getDb();
+  const room = await getRoom(db, id);
   if (!room) notFound();
 
   const quote = computeQuote({

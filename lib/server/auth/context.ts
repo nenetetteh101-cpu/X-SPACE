@@ -61,6 +61,7 @@ export async function getSession(): Promise<SessionPayload | null> {
 export async function getCurrentUser(): Promise<PublicUser | null> {
   const session = await getSession();
   if (!session) return null;
-  const user = await getAuthService().findById(session.sub);
+  const auth = await getAuthService();
+  const user = await auth.findById(session.sub);
   return user ? toPublicUser(user) : null;
 }

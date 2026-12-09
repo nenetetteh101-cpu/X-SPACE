@@ -62,7 +62,11 @@ export async function POST(request: Request) {
     return jsonError(message, 400);
   }
 
-  const systemPrompt = buildChatSystemPrompt(getDb(), user, messages);
+  const systemPrompt = await buildChatSystemPrompt(
+    await getDb(),
+    user,
+    messages,
+  );
 
   let stream: ReadableStream<Uint8Array>;
   try {

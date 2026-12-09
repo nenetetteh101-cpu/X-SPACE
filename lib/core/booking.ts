@@ -54,22 +54,24 @@ export interface RoomAvailability {
 /**
  * Persistence boundary. `tryHold` MUST be atomic in the real adapter
  * (e.g. `UPDATE rooms SET state='on_request' WHERE id=$1 AND state='available'`).
+ * The adapter is async because production runs on Neon Postgres.
  */
 export interface BookingStore {
-  getRoom(roomId: string): RoomAvailability | undefined;
-  tryHold(roomId: string, bookingId: string, expiresAt: string): boolean;
-  releaseRoom(roomId: string, bookingId: string): void;
-  reserveRoom(roomId: string, bookingId: string): void;
-  confirmRoom(roomId: string, bookingId: string): void;
-  saveBooking(booking: BookingRecord): void;
-  getBooking(bookingId: string): BookingRecord | undefined;
-  listBookings(): BookingRecord[];
+  getRoom(roomId: string): Promise<RoomAvailability | undefined>;
+  tryHold(roomId: string, bookingId: string, expiresAt: string): Promise<boolean>;
+  releaseRoom(roomId: string, bookingId: string): Promise<void>;
+  reserveRoom(roomId: string, bookingId: string): Promise<void>;
+  confirmRoom(roomId: string, bookingId: string): Promise<void>;
+  saveBooking(booking: BookingRecord): Promise<void>;
+  getBooking(bookingId: string): Promise<BookingRecord | undefined>;
+  listBookings(): Promise<BookingRecord[]>;
 }
 
 /**
- * Synchronous in-memory store. Methods complete without awaiting, so each call
- * is atomic under the JS event loop — the same guarantee the SQL adapter must
- * provide. Used for tests and local demos.
+ * In-memory store. Each method resolves without yielding to the event loop
+ * beyond its own microtask, and `tryHold` checks-and-sets synchronously inside
+ * the method body — so concurrent `request()` calls still cannot double-book.
+ * Used for tests and local demos.
  */
 export class InMemoryBookingStore implements BookingStore {
   private readonly rooms = new Map<string, RoomAvailability>();
@@ -81,11 +83,15 @@ export class InMemoryBookingStore implements BookingStore {
     }
   }
 
-  getRoom(roomId: string): RoomAvailability | undefined {
+  async getRoom(roomId: string): Promise<RoomAvailability | undefined> {
     return this.rooms.get(roomId);
   }
 
-  tryHold(roomId: string, bookingId: string, expiresAt: string): boolean {
+  async tryHold(
+    roomId: string,
+    bookingId: string,
+    expiresAt: string,
+  ): Promise<boolean> {
     const room = this.rooms.get(roomId);
     if (!room || room.state !== "available") return false;
     room.state = "on_request";
@@ -94,7 +100,7 @@ export class InMemoryBookingStore implements BookingStore {
     return true;
   }
 
-  releaseRoom(roomId: string, bookingId: string): void {
+  async releaseRoom(roomId: string, bookingId: string): Promise<void> {
     const room = this.rooms.get(roomId);
     if (!room || room.heldBy !== bookingId) return;
     if (room.state !== "on_request" && room.state !== "reserved") return;
@@ -103,27 +109,27 @@ export class InMemoryBookingStore implements BookingStore {
     delete room.holdExpiresAt;
   }
 
-  reserveRoom(roomId: string, bookingId: string): void {
+  async reserveRoom(roomId: string, bookingId: string): Promise<void> {
     const room = this.requireHeld(roomId, bookingId);
     room.state = "reserved";
     delete room.holdExpiresAt;
   }
 
-  confirmRoom(roomId: string, bookingId: string): void {
+  async confirmRoom(roomId: string, bookingId: string): Promise<void> {
     const room = this.requireHeld(roomId, bookingId);
     room.state = "booked";
     delete room.holdExpiresAt;
   }
 
-  saveBooking(booking: BookingRecord): void {
+  async saveBooking(booking: BookingRecord): Promise<void> {
     this.bookings.set(booking.id, booking);
   }
 
-  getBooking(bookingId: string): BookingRecord | undefined {
+  async getBooking(bookingId: string): Promise<BookingRecord | undefined> {
     return this.bookings.get(bookingId);
   }
 
-  listBookings(): BookingRecord[] {
+  async listBookings(): Promise<BookingRecord[]> {
     return [...this.bookings.values()];
   }
 
@@ -162,16 +168,16 @@ export class BookingService {
   }
 
   /** Tenant requests a room; atomically holds it to prevent double-booking. */
-  request(input: {
+  async request(input: {
     roomId: string;
     tenantId: string;
     landlordId: string;
     months: number;
-  }): BookingRecord {
+  }): Promise<BookingRecord> {
     if (!Number.isInteger(input.months) || input.months <= 0) {
       throw new RangeError("months must be a positive integer");
     }
-    if (!this.store.getRoom(input.roomId)) {
+    if (!(await this.store.getRoom(input.roomId))) {
       throw new RoomUnavailableError(input.roomId);
     }
 
@@ -179,7 +185,7 @@ export class BookingService {
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + this.holdTtlMs).toISOString();
 
-    if (!this.store.tryHold(input.roomId, id, expiresAt)) {
+    if (!(await this.store.tryHold(input.roomId, id, expiresAt))) {
       throw new RoomUnavailableError(input.roomId);
     }
 
@@ -194,24 +200,24 @@ export class BookingService {
       holdExpiresAt: expiresAt,
       updatedAt: now.toISOString(),
     };
-    this.store.saveBooking(booking);
+    await this.store.saveBooking(booking);
     return booking;
   }
 
   /** Landlord accepts the request; room becomes reserved. */
-  accept(bookingId: string, actorId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async accept(bookingId: string, actorId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     if (actorId !== booking.landlordId) {
       throw new ForbiddenError("only the landlord can accept this booking");
     }
-    this.assertNotExpired(booking);
+    await this.assertNotExpired(booking);
     return this.update(booking, "accepted", () =>
       this.store.reserveRoom(booking.roomId, booking.id),
     );
   }
 
-  reject(bookingId: string, actorId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async reject(bookingId: string, actorId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     if (actorId !== booking.landlordId) {
       throw new ForbiddenError("only the landlord can reject this booking");
     }
@@ -220,8 +226,8 @@ export class BookingService {
     );
   }
 
-  cancel(bookingId: string, actorId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async cancel(bookingId: string, actorId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     if (actorId !== booking.tenantId && actorId !== booking.landlordId) {
       throw new ForbiddenError("only the tenant or landlord can cancel");
     }
@@ -230,72 +236,72 @@ export class BookingService {
     );
   }
 
-  sendAgreement(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async sendAgreement(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "agreement_pending");
   }
 
-  markSigned(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async markSigned(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "signed");
   }
 
-  awaitPayment(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async awaitPayment(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "payment_pending");
   }
 
   /** Payment confirmed: booking confirmed and room booked. */
-  confirm(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async confirm(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "confirmed", () =>
       this.store.confirmRoom(booking.roomId, booking.id),
     );
   }
 
-  activate(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async activate(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "active");
   }
 
-  complete(bookingId: string): BookingRecord {
-    const booking = this.require(bookingId);
+  async complete(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.require(bookingId);
     return this.update(booking, "completed");
   }
 
   /** Release holds that passed their expiry and mark those bookings expired. */
-  expireHolds(now: Date = this.clock.now()): BookingRecord[] {
+  async expireHolds(now: Date = this.clock.now()): Promise<BookingRecord[]> {
     const expired: BookingRecord[] = [];
-    for (const booking of this.store.listBookings()) {
+    for (const booking of await this.store.listBookings()) {
       if (
         (booking.state === "requested" || booking.state === "accepted") &&
         Date.parse(booking.holdExpiresAt) <= now.getTime()
       ) {
-        this.store.releaseRoom(booking.roomId, booking.id);
+        await this.store.releaseRoom(booking.roomId, booking.id);
         const updated: BookingRecord = {
           ...booking,
           state: bookingMachine.transition(booking.state, "expired"),
           updatedAt: now.toISOString(),
         };
-        this.store.saveBooking(updated);
+        await this.store.saveBooking(updated);
         expired.push(updated);
       }
     }
     return expired;
   }
 
-  private require(bookingId: string): BookingRecord {
-    const booking = this.store.getBooking(bookingId);
+  private async require(bookingId: string): Promise<BookingRecord> {
+    const booking = await this.store.getBooking(bookingId);
     if (!booking) throw new BookingNotFoundError(bookingId);
     return booking;
   }
 
-  private assertNotExpired(booking: BookingRecord): void {
+  private async assertNotExpired(booking: BookingRecord): Promise<void> {
     if (Date.parse(booking.holdExpiresAt) > this.clock.now().getTime()) {
       return;
     }
-    this.store.releaseRoom(booking.roomId, booking.id);
-    this.store.saveBooking({
+    await this.store.releaseRoom(booking.roomId, booking.id);
+    await this.store.saveBooking({
       ...booking,
       state: bookingMachine.transition(booking.state, "expired"),
       updatedAt: this.clock.now().toISOString(),
@@ -303,19 +309,19 @@ export class BookingService {
     throw new BookingExpiredError(booking.id);
   }
 
-  private update(
+  private async update(
     booking: BookingRecord,
     to: BookingState,
-    sideEffect?: () => void,
-  ): BookingRecord {
+    sideEffect?: () => Promise<void>,
+  ): Promise<BookingRecord> {
     const nextState = bookingMachine.transition(booking.state, to);
-    sideEffect?.();
+    if (sideEffect) await sideEffect();
     const updated: BookingRecord = {
       ...booking,
       state: nextState,
       updatedAt: this.clock.now().toISOString(),
     };
-    this.store.saveBooking(updated);
+    await this.store.saveBooking(updated);
     return updated;
   }
 }

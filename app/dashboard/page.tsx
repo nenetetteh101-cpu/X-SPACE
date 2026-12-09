@@ -18,7 +18,8 @@ export default async function DashboardPage() {
   if (!user) redirect("/login");
 
   const firstName = user.name.split(" ")[0];
-  const rooms = listRooms(getDb());
+  const db = await getDb();
+  const rooms = await listRooms(db);
 
   return (
     <main className="min-h-dvh bg-background text-foreground">

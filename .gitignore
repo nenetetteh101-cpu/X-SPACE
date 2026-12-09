@@ -24,7 +24,7 @@ yarn-error.log*
 .env
 .env*.local
 
-# local auth data (JSON user store)
+# local data (legacy SQLite/JSON store)
 /.data
 
 # typescript

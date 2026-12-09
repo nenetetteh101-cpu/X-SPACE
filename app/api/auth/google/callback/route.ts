@@ -82,7 +82,8 @@ export async function GET(request: Request) {
       return fail(url.origin, intent, "error");
     }
 
-    const user = await getAuthService().loginWithGoogle({
+    const auth = await getAuthService();
+    const user = await auth.loginWithGoogle({
       sub: profile.sub,
       email: profile.email,
       name: profile.name ?? profile.email.split("@")[0],

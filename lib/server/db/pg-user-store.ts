@@ -1,6 +1,6 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { Role } from "@/lib/core/rbac";
 import type { StoredUser, UserStore } from "@/lib/core/auth";
+import type { Db } from "./client";
 
 type Row = Record<string, unknown>;
 
@@ -22,39 +22,40 @@ function rowToUser(row: Row): StoredUser {
   };
 }
 
-/** SQLite-backed accounts. Drop-in replacement for the old JSON file store. */
-export class SqliteUserStore implements UserStore {
-  constructor(private readonly db: DatabaseSync) {}
+/** Postgres-backed accounts (Neon in production, PGlite in tests). */
+export class PgUserStore implements UserStore {
+  constructor(private readonly db: Db) {}
 
   async findById(id: string): Promise<StoredUser | undefined> {
-    const row = this.db
-      .prepare("SELECT * FROM users WHERE id = ?")
-      .get(id) as Row | undefined;
-    return row ? rowToUser(row) : undefined;
+    const rows = await this.db.query<Row>(
+      "SELECT * FROM users WHERE id = $1",
+      [id],
+    );
+    return rows[0] ? rowToUser(rows[0]) : undefined;
   }
 
   async findByEmail(email: string): Promise<StoredUser | undefined> {
-    const row = this.db
-      .prepare("SELECT * FROM users WHERE email = ?")
-      .get(email.trim().toLowerCase()) as Row | undefined;
-    return row ? rowToUser(row) : undefined;
+    const rows = await this.db.query<Row>(
+      "SELECT * FROM users WHERE email = $1",
+      [email.trim().toLowerCase()],
+    );
+    return rows[0] ? rowToUser(rows[0]) : undefined;
   }
 
   async findByGoogleSub(sub: string): Promise<StoredUser | undefined> {
-    const row = this.db
-      .prepare("SELECT * FROM users WHERE google_sub = ?")
-      .get(sub) as Row | undefined;
-    return row ? rowToUser(row) : undefined;
+    const rows = await this.db.query<Row>(
+      "SELECT * FROM users WHERE google_sub = $1",
+      [sub],
+    );
+    return rows[0] ? rowToUser(rows[0]) : undefined;
   }
 
   async create(user: StoredUser): Promise<void> {
-    this.db
-      .prepare(
-        `INSERT INTO users
-           (id, email, name, role, password_hash, google_sub, landlord_code, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
-      )
-      .run(
+    await this.db.query(
+      `INSERT INTO users
+         (id, email, name, role, password_hash, google_sub, landlord_code, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7)`,
+      [
         user.id,
         user.email.trim().toLowerCase(),
         user.name,
@@ -62,24 +63,25 @@ export class SqliteUserStore implements UserStore {
         user.passwordHash ?? null,
         user.googleSub ?? null,
         user.createdAt,
-      );
+      ],
+    );
   }
 
   async update(user: StoredUser): Promise<void> {
-    const result = this.db
-      .prepare(
-        `UPDATE users
-            SET email = ?, name = ?, role = ?, password_hash = ?, google_sub = ?
-          WHERE id = ?`,
-      )
-      .run(
+    const rows = await this.db.query<{ id: string }>(
+      `UPDATE users
+          SET email = $1, name = $2, role = $3, password_hash = $4, google_sub = $5
+        WHERE id = $6
+        RETURNING id`,
+      [
         user.email.trim().toLowerCase(),
         user.name,
         user.role,
         user.passwordHash ?? null,
         user.googleSub ?? null,
         user.id,
-      );
-    if (Number(result.changes) === 0) throw new Error("user not found");
+      ],
+    );
+    if (rows.length === 0) throw new Error("user not found");
   }
 }

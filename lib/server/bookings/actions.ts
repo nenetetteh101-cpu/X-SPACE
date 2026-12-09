@@ -33,7 +33,7 @@ export async function requestBookingAction(formData: FormData): Promise<void> {
   const months = Number(formData.get("months") ?? 12);
 
   try {
-    requestBooking(getDb(), {
+    await requestBooking(await getDb(), {
       actorId: user.id,
       role: user.role,
       roomId,
@@ -53,7 +53,7 @@ export async function acceptBookingAction(formData: FormData): Promise<void> {
   const bookingId = String(formData.get("bookingId") ?? "");
 
   try {
-    acceptBooking(getDb(), {
+    await acceptBooking(await getDb(), {
       actorId: user.id,
       role: user.role,
       bookingId,
@@ -71,7 +71,7 @@ export async function rejectBookingAction(formData: FormData): Promise<void> {
   const bookingId = String(formData.get("bookingId") ?? "");
 
   try {
-    rejectBooking(getDb(), {
+    await rejectBooking(await getDb(), {
       actorId: user.id,
       role: user.role,
       bookingId,
@@ -89,7 +89,7 @@ export async function cancelBookingAction(formData: FormData): Promise<void> {
   const bookingId = String(formData.get("bookingId") ?? "");
 
   try {
-    cancelBooking(getDb(), {
+    await cancelBooking(await getDb(), {
       actorId: user.id,
       role: user.role,
       bookingId,
@@ -109,7 +109,7 @@ export async function payBookingAction(formData: FormData): Promise<void> {
   const paymentMethod = method === "bank" ? "bank" : "momo";
 
   try {
-    payBooking(getDb(), {
+    await payBooking(await getDb(), {
       actorId: user.id,
       role: user.role,
       bookingId,

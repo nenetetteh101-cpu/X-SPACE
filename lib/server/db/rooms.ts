@@ -1,8 +1,8 @@
-import type { DatabaseSync } from "node:sqlite";
 import { formatGhs } from "@/lib/core/money";
 import { computeQuote } from "@/lib/core/pricing";
 import type { RoomState } from "@/lib/core/workflows";
 import type { HomeListing } from "@/lib/data/homes";
+import type { Db } from "./client";
 
 export interface RoomRecord {
   id: string;
@@ -59,35 +59,35 @@ function rowToRoom(row: Row): RoomRecord {
 }
 
 /** Rooms visible in the marketplace (everything except drafts/unavailable). */
-export function listRooms(
-  db: DatabaseSync,
+export async function listRooms(
+  db: Db,
   options: { includeUnavailable?: boolean } = {},
-): RoomRecord[] {
+): Promise<RoomRecord[]> {
   const sql = options.includeUnavailable
     ? `${BASE_SELECT} ORDER BY r.created_at DESC, r.id`
     : `${BASE_SELECT} WHERE r.state NOT IN ('draft', 'unavailable')
        ORDER BY r.created_at DESC, r.id`;
-  const rows = db.prepare(sql).all() as Row[];
+  const rows = await db.query<Row>(sql);
   return rows.map(rowToRoom);
 }
 
-export function getRoom(db: DatabaseSync, roomId: string): RoomRecord | undefined {
-  const row = db
-    .prepare(`${BASE_SELECT} WHERE r.id = ?`)
-    .get(roomId) as Row | undefined;
-  return row ? rowToRoom(row) : undefined;
+export async function getRoom(
+  db: Db,
+  roomId: string,
+): Promise<RoomRecord | undefined> {
+  const rows = await db.query<Row>(`${BASE_SELECT} WHERE r.id = $1`, [roomId]);
+  return rows[0] ? rowToRoom(rows[0]) : undefined;
 }
 
 /** Rows scoped to one landlord (for a future "my listings" view). */
-export function listRoomsByLandlord(
-  db: DatabaseSync,
+export async function listRoomsByLandlord(
+  db: Db,
   landlordId: string,
-): RoomRecord[] {
-  const rows = db
-    .prepare(
-      `${BASE_SELECT} WHERE r.landlord_id = ? ORDER BY r.created_at DESC, r.id`,
-    )
-    .all(landlordId) as Row[];
+): Promise<RoomRecord[]> {
+  const rows = await db.query<Row>(
+    `${BASE_SELECT} WHERE r.landlord_id = $1 ORDER BY r.created_at DESC, r.id`,
+    [landlordId],
+  );
   return rows.map(rowToRoom);
 }
 
@@ -121,43 +121,43 @@ export function tenantMonthlyRentMinor(room: RoomRecord): number {
  * "find me a …" questions against real listings instead of guessing.
  * Returns cheapest first.
  */
-export function searchRooms(
-  db: DatabaseSync,
+export async function searchRooms(
+  db: Db,
   search: RoomSearch = {},
-): RoomRecord[] {
+): Promise<RoomRecord[]> {
   const clauses: string[] = ["r.state NOT IN ('draft', 'unavailable')"];
-  const params: (string | number)[] = [];
+  const params: unknown[] = [];
 
   if (search.onlyAvailable) {
     clauses.push("r.state = 'available'");
   }
   if (search.location) {
-    clauses.push("(r.location LIKE ? OR r.region LIKE ? OR r.title LIKE ?)");
-    const like = `%${search.location}%`;
-    params.push(like, like, like);
+    params.push(`%${search.location}%`);
+    const placeholder = `$${params.length}`;
+    clauses.push(
+      `(r.location ILIKE ${placeholder} OR r.region ILIKE ${placeholder} OR r.title ILIKE ${placeholder})`,
+    );
   }
   if (search.category) {
-    clauses.push("r.category LIKE ?");
     params.push(`%${search.category}%`);
+    clauses.push(`r.category ILIKE $${params.length}`);
   }
   if (search.minBeds !== undefined && search.minBeds > 0) {
-    clauses.push("r.beds >= ?");
     params.push(search.minBeds);
+    clauses.push(`r.beds >= $${params.length}`);
   }
   if (search.keywords && search.keywords.length > 0) {
-    const keywordClauses = search.keywords.map(
-      () => "(r.title LIKE ? OR r.description LIKE ? OR r.category LIKE ?)",
-    );
+    const keywordClauses = search.keywords.map((keyword) => {
+      params.push(`%${keyword}%`);
+      const placeholder = `$${params.length}`;
+      return `(r.title ILIKE ${placeholder} OR r.description ILIKE ${placeholder} OR r.category ILIKE ${placeholder})`;
+    });
     clauses.push(`(${keywordClauses.join(" OR ")})`);
-    for (const keyword of search.keywords) {
-      const like = `%${keyword}%`;
-      params.push(like, like, like);
-    }
   }
 
   const sql = `${BASE_SELECT} WHERE ${clauses.join(" AND ")}
     ORDER BY r.monthly_rent_minor ASC, r.created_at DESC`;
-  let rooms = (db.prepare(sql).all(...params) as Row[]).map(rowToRoom);
+  let rooms = (await db.query<Row>(sql, params)).map(rowToRoom);
 
   if (search.maxMonthlyRentMinor !== undefined) {
     const budget = search.maxMonthlyRentMinor;

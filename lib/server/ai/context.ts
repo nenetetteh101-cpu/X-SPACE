@@ -1,6 +1,6 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { PublicUser } from "@/lib/core/auth";
 import { listBookingsForUser } from "@/lib/server/db/bookings-repo";
+import type { Db } from "@/lib/server/db/client";
 import { listRooms, searchRooms } from "@/lib/server/db/rooms";
 import { buildSystemPrompt, type ChatMessage } from "./messages";
 import { extractSearchCriteria } from "./search";
@@ -11,18 +11,18 @@ import { extractSearchCriteria } from "./search";
  * amenities) so the assistant answers from matching listings rather than
  * guessing.
  */
-export function buildChatSystemPrompt(
-  db: DatabaseSync,
+export async function buildChatSystemPrompt(
+  db: Db,
   user: PublicUser,
   messages: ChatMessage[],
-): string {
-  const rooms = listRooms(db);
+): Promise<string> {
+  const rooms = await listRooms(db);
   const lastUser = [...messages].reverse().find((message) => message.role === "user");
 
   const search = lastUser
     ? {
         query: lastUser.content,
-        matches: searchRooms(db, {
+        matches: await searchRooms(db, {
           ...extractSearchCriteria(lastUser.content, rooms),
           onlyAvailable: true,
           limit: 12,
@@ -33,7 +33,7 @@ export function buildChatSystemPrompt(
   return buildSystemPrompt({
     user,
     rooms,
-    bookings: listBookingsForUser(db, user.id),
+    bookings: await listBookingsForUser(db, user.id),
     search,
   });
 }
