@@ -1,0 +1,215 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: toggled by adding `.dark` on <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   X-PACE STYLING LOGIC
+   ----------------------------------------------------------------------------
+   Layer 1  PRIMITIVES      raw values (never referenced directly in components)
+   Layer 2  SEMANTIC        purpose-based tokens, themed for light/dark
+   Layer 3  THEME MAPPING   turns tokens into Tailwind utilities
+   Layer 4  BASE            element-level defaults
+   Components consume only semantic utilities: bg-primary, text-muted-foreground
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   LAYER 1 — PRIMITIVES
+   Swap these to re-brand the whole product. Everything below cascades.
+   ------------------------------------------------------------------------- */
+:root {
+  /* Brand scale — Coolors palette:
+     https://coolors.co/palette/03045e-023e8a-0077b6-0096c7-00b4d8-48cae4-90e0ef-ade8f4-caf0f8
+     900/950 are darkened extensions of the palette's deepest navy (#03045e). */
+  --brand-50: #caf0f8;
+  --brand-100: #ade8f4;
+  --brand-200: #90e0ef;
+  --brand-300: #48cae4;
+  --brand-400: #00b4d8;
+  --brand-500: #0096c7;
+  --brand-600: #0077b6;
+  --brand-700: #023e8a;
+  --brand-800: #03045e;
+  --brand-900: #02034a;
+  --brand-950: #01022b;
+
+  /* Accent — warm gold (nod to Ghana) */
+  --gold-400: #fbbf24;
+  --gold-500: #f59e0b;
+  --gold-600: #d97706;
+
+  /* Radius base — one knob drives the whole rounded scale */
+  --radius: 0.75rem;
+
+  /* -------------------------------------------------------------------------
+     LAYER 2 — SEMANTIC TOKENS (LIGHT)
+     ----------------------------------------------------------------------- */
+  --background: #ffffff;
+  --foreground: #0b1220;
+
+  --card: #ffffff;
+  --card-foreground: #0b1220;
+
+  --popover: #ffffff;
+  --popover-foreground: #0b1220;
+
+  --primary: var(--brand-600);
+  --primary-foreground: #ffffff;
+
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+
+  --accent: #f1f5f9;
+  --accent-foreground: #0f172a;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+
+  --warning: #d97706;
+  --warning-foreground: #ffffff;
+
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: var(--brand-600);
+}
+
+/* ---------------------------------------------------------------------------
+   LAYER 2 — SEMANTIC TOKENS (DARK)
+   ------------------------------------------------------------------------- */
+.dark {
+  --background: #0a0f1a;
+  --foreground: #e6edf7;
+
+  --card: #0f1626;
+  --card-foreground: #e6edf7;
+
+  --popover: #0f1626;
+  --popover-foreground: #e6edf7;
+
+  --primary: var(--brand-400);
+  --primary-foreground: #03045e;
+
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
+
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+
+  --accent: #1e293b;
+  --accent-foreground: #e2e8f0;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+
+  --success: #22c55e;
+  --success-foreground: #052e16;
+
+  --warning: #f59e0b;
+  --warning-foreground: #1c1207;
+
+  --border: #1e293b;
+  --input: #1e293b;
+  --ring: var(--brand-400);
+}
+
+/* ---------------------------------------------------------------------------
+   LAYER 3 — THEME MAPPING
+   `inline` keeps tokens as var() references so light/dark swap instantly.
+   ------------------------------------------------------------------------- */
+@theme inline {
+  /* primitives */
+  --color-brand-50: var(--brand-50);
+  --color-brand-100: var(--brand-100);
+  --color-brand-200: var(--brand-200);
+  --color-brand-300: var(--brand-300);
+  --color-brand-400: var(--brand-400);
+  --color-brand-500: var(--brand-500);
+  --color-brand-600: var(--brand-600);
+  --color-brand-700: var(--brand-700);
+  --color-brand-800: var(--brand-800);
+  --color-brand-900: var(--brand-900);
+  --color-brand-950: var(--brand-950);
+
+  --color-gold-400: var(--gold-400);
+  --color-gold-500: var(--gold-500);
+  --color-gold-600: var(--gold-600);
+
+  /* semantic */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* radius scale derived from --radius */
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 3px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 10px);
+}
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
+}
+
+/* ---------------------------------------------------------------------------
+   LAYER 4 — BASE
+   ------------------------------------------------------------------------- */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+}

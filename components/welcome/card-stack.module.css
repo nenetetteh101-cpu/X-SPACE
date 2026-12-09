@@ -1,0 +1,118 @@
+.stack {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 380px;
+  transition: transform 0.25s ease;
+}
+
+.stack:hover {
+  transform: rotate(5deg);
+}
+
+.stack:hover .card::before {
+  transform: translateY(-2%) rotate(-4deg);
+}
+
+.stack:hover .card::after {
+  transform: translateY(2%) rotate(4deg);
+}
+
+.card {
+  --frame: var(--brand-800, #03045e);
+  position: relative;
+  padding: 5% 5% 18% 5%;
+  border: 4px solid var(--frame);
+  background-color: var(--card, #ffffff);
+  box-shadow: 0 30px 70px -30px
+    color-mix(in oklab, var(--frame) 60%, transparent);
+  transition: transform 0.15s ease;
+  cursor: pointer;
+}
+
+.card::before,
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  border: 4px solid var(--frame);
+  background-color: var(--card, #ffffff);
+  transform-origin: center center;
+  z-index: -1;
+  transition: transform 0.15s ease;
+}
+
+.card::before {
+  transform: translateY(-2%) rotate(-6deg);
+}
+
+.card::after {
+  transform: translateY(2%) rotate(6deg);
+}
+
+.image {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border: 4px solid var(--frame);
+  background-color: var(--brand-100, #ade8f4);
+  overflow: hidden;
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+.active {
+  opacity: 1;
+}
+
+.caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 3% 6% 4%;
+}
+
+.captionTitle {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--foreground, #0b1220);
+}
+
+.captionMeta {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted-foreground, #64748b);
+}
+
+/* Dark theme: lighten the frame so it reads against the dark card surface. */
+:global(.dark) .card {
+  --frame: var(--brand-300, #48cae4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stack,
+  .card,
+  .card::before,
+  .card::after,
+  .photo {
+    transition: none;
+  }
+
+  .stack:hover {
+    transform: none;
+  }
+}

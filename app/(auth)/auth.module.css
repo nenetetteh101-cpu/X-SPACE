@@ -1,0 +1,21 @@
+.page {
+  --auth-image: url("https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=2000&q=80");
+  background-image:
+    linear-gradient(
+      to bottom,
+      rgba(1, 2, 43, 0.9) 0%,
+      rgba(3, 4, 94, 0.78) 50%,
+      rgba(1, 2, 43, 0.94) 100%
+    ),
+    var(--auth-image);
+  background-size: cover, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+  background-attachment: fixed, fixed;
+}
+
+@media (max-width: 640px) {
+  .page {
+    background-attachment: scroll, scroll;
+  }
+}
