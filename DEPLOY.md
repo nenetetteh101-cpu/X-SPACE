@@ -41,6 +41,9 @@ and Preview if you want previews to work):
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | for Google login | See step 5 |
 | `GOOGLE_REDIRECT_URI` | no | Defaults to `<origin>/api/auth/google/callback` |
 | `XP_SEED` | no | `true` on the first deploy to load demo rooms, then `false` |
+| `CRON_SECRET` | for reminders | Random secret; Vercel sends it to the reminder cron as a Bearer token |
+| `RESEND_API_KEY` | no | Enables reminder emails (in-app reminders work without it) |
+| `REMINDER_FROM_EMAIL` | no | Verified Resend sender, e.g. `X-Pace <reminders@yourdomain.com>` |
 
 Production behavior:
 - `AUTH_SECRET` is **required** — the app throws at request time if it is missing.
@@ -57,7 +60,41 @@ Production behavior:
 > Seeding only inserts when the `rooms` table is empty, and every insert uses
 > `ON CONFLICT DO NOTHING`, so repeated deploys are safe.
 
-## 5. Google sign-in (optional)
+## 5. Rent countdown and reminders
+
+When a payment confirms a booking, the app records `tenancy_start_at` and
+`tenancy_end_at` (`start + months`). `/bookings` shows a live countdown such as
+“9 months 3 weeks 4 days left”, plus a progress bar.
+
+Every three months of the tenancy, the tenant receives an in-app rent reminder
+with the quarterly amount and the time left. The schedule is `start + 3 months`,
+`+6`, `+9`, … up to (but not including) the end date.
+
+- `vercel.json` registers a daily Vercel Cron at **08:00 UTC**:
+  `GET /api/cron/rent-reminders`.
+- Set `CRON_SECRET` in Vercel. Vercel automatically sends
+  `Authorization: Bearer $CRON_SECRET`; the route rejects other callers.
+- Reminders are idempotent: `rent_reminders` has a unique
+  `(booking_id, period_index)` key, so reruns never duplicate messages.
+- `/bookings` also sweeps the current tenant on page load, so local development
+  shows reminders without waiting for the cron.
+- To send email too, set `RESEND_API_KEY` and `REMINDER_FROM_EMAIL`. Without
+  them, reminders stay in the in-app inbox.
+
+Manual check (local development, no `CRON_SECRET` required):
+
+```bash
+curl http://localhost:3000/api/cron/rent-reminders
+```
+
+In production, pass the secret:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" \
+  https://<your-vercel-domain>/api/cron/rent-reminders
+```
+
+## 6. Google sign-in (optional)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials),
    create an **OAuth client ID → Web application**.
@@ -68,7 +105,7 @@ Production behavior:
 4. Without credentials, production shows a "not configured" notice; it never
    fakes a login in production.
 
-## 6. Local development
+## 7. Local development
 
 ```bash
 # .env.local
@@ -80,7 +117,7 @@ NVIDIA_API_KEY=...
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 20 suites / 129 tests (PGlite, no network)
+npm test           # 22 suites / 138 tests (PGlite, no network)
 npm run typecheck
 npm run build
 ```
@@ -99,3 +136,6 @@ disable it, set `XP_SEED=false`.
 | AI returns 503 | `NVIDIA_API_KEY` missing; it is server-only and never sent to the browser |
 | AI returns 502 | Key invalid, model retired, or NVIDIA unreachable |
 | Google button says "not configured" | Set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` |
+| Reminder cron returns 401 | `CRON_SECRET` does not match Vercel's `Authorization` header |
+| Reminder cron returns 503 | Set `CRON_SECRET` in the production environment |
+| No reminders after 3 months | Booking must be `confirmed`/`active`; check `/api/cron/rent-reminders` |

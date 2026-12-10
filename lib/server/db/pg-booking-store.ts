@@ -19,6 +19,14 @@ function rowToBooking(row: Row): BookingRecord {
     requestedAt: String(row.requested_at),
     holdExpiresAt: String(row.hold_expires_at),
     updatedAt: String(row.updated_at),
+    tenancyStartAt:
+      row.tenancy_start_at === null || row.tenancy_start_at === undefined
+        ? null
+        : String(row.tenancy_start_at),
+    tenancyEndAt:
+      row.tenancy_end_at === null || row.tenancy_end_at === undefined
+        ? null
+        : String(row.tenancy_end_at),
   };
 }
 
@@ -105,8 +113,9 @@ export class PgBookingStore implements BookingStore {
     await this.db.query(
       `INSERT INTO bookings
          (id, room_id, tenant_id, landlord_id, months, state,
-          requested_at, hold_expires_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          requested_at, hold_expires_at, updated_at,
+          tenancy_start_at, tenancy_end_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (id) DO UPDATE SET
          room_id = excluded.room_id,
          tenant_id = excluded.tenant_id,
@@ -115,7 +124,9 @@ export class PgBookingStore implements BookingStore {
          state = excluded.state,
          requested_at = excluded.requested_at,
          hold_expires_at = excluded.hold_expires_at,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         tenancy_start_at = excluded.tenancy_start_at,
+         tenancy_end_at = excluded.tenancy_end_at`,
       [
         booking.id,
         booking.roomId,
@@ -126,6 +137,8 @@ export class PgBookingStore implements BookingStore {
         booking.requestedAt,
         booking.holdExpiresAt,
         booking.updatedAt,
+        booking.tenancyStartAt ?? null,
+        booking.tenancyEndAt ?? null,
       ],
     );
   }

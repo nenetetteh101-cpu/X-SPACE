@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { addMonths } from "./dates";
 import {
   bookingMachine,
   type BookingState,
@@ -43,6 +44,10 @@ export interface BookingRecord {
   requestedAt: string;
   holdExpiresAt: string;
   updatedAt: string;
+  /** Set when payment confirms the tenancy. Null before confirmation. */
+  tenancyStartAt?: string | null;
+  /** Derived from the start plus `months`; drives the countdown and reminders. */
+  tenancyEndAt?: string | null;
 }
 
 export interface RoomAvailability {
@@ -251,11 +256,21 @@ export class BookingService {
     return this.update(booking, "payment_pending");
   }
 
-  /** Payment confirmed: booking confirmed and room booked. */
+  /**
+   * Payment confirmed: booking confirmed and room booked. The tenancy clock
+   * starts now, so the countdown and three-month reminders have firm dates.
+   * Existing dates are preserved for idempotent replays.
+   */
   async confirm(bookingId: string): Promise<BookingRecord> {
     const booking = await this.require(bookingId);
-    return this.update(booking, "confirmed", () =>
-      this.store.confirmRoom(booking.roomId, booking.id),
+    const now = this.clock.now();
+    const startAt = booking.tenancyStartAt ?? now.toISOString();
+    const endAt = booking.tenancyEndAt ?? addMonths(startAt, booking.months);
+    return this.update(
+      booking,
+      "confirmed",
+      () => this.store.confirmRoom(booking.roomId, booking.id),
+      { tenancyStartAt: startAt, tenancyEndAt: endAt },
     );
   }
 
@@ -313,11 +328,13 @@ export class BookingService {
     booking: BookingRecord,
     to: BookingState,
     sideEffect?: () => Promise<void>,
+    patch: Partial<BookingRecord> = {},
   ): Promise<BookingRecord> {
     const nextState = bookingMachine.transition(booking.state, to);
     if (sideEffect) await sideEffect();
     const updated: BookingRecord = {
       ...booking,
+      ...patch,
       state: nextState,
       updatedAt: this.clock.now().toISOString(),
     };

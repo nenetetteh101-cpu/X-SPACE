@@ -91,6 +91,8 @@ describe("booking service", () => {
 
     expect(booking.state).toBe("confirmed");
     expect((await store.getRoom("room-1"))?.state).toBe("booked");
+    expect(booking.tenancyStartAt).toBe("2026-01-01T09:00:00.000Z");
+    expect(booking.tenancyEndAt).toBe("2027-01-01T09:00:00.000Z");
   });
 
   it("releases the room when a request is rejected", async () => {

@@ -23,6 +23,7 @@ export interface BookingView extends BookingRecord {
 const BOOKING_VIEW_SELECT = `
   SELECT b.id, b.room_id, b.tenant_id, b.landlord_id, b.months, b.state,
          b.requested_at, b.hold_expires_at, b.updated_at,
+         b.tenancy_start_at, b.tenancy_end_at,
          r.title AS room_title, r.location AS room_location,
          r.image_url AS room_image_url,
          r.monthly_rent_minor AS room_monthly_rent_minor,
@@ -47,6 +48,14 @@ function rowToBookingView(row: Row): BookingView {
     requestedAt: String(row.requested_at),
     holdExpiresAt: String(row.hold_expires_at),
     updatedAt: String(row.updated_at),
+    tenancyStartAt:
+      row.tenancy_start_at === null || row.tenancy_start_at === undefined
+        ? null
+        : String(row.tenancy_start_at),
+    tenancyEndAt:
+      row.tenancy_end_at === null || row.tenancy_end_at === undefined
+        ? null
+        : String(row.tenancy_end_at),
     roomTitle: String(row.room_title),
     roomLocation: String(row.room_location),
     roomImageUrl: String(row.room_image_url),

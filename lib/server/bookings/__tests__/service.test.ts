@@ -96,6 +96,11 @@ describe("booking service", () => {
     expect(paid.state).toBe("confirmed");
     expect(paid.paymentState).toBe("held");
     expect((await getRoom(db, room!.id))?.state).toBe("booked");
+    expect(paid.tenancyStartAt).toBeTruthy();
+    expect(paid.tenancyEndAt).toBeTruthy();
+    expect(Date.parse(paid.tenancyEndAt!)).toBeGreaterThan(
+      Date.parse(paid.tenancyStartAt!),
+    );
 
     const payment = await getLatestPayment(db, requested.id);
     expect(payment?.state).toBe("held");

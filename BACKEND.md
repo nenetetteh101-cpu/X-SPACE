@@ -29,10 +29,12 @@ fails if they drift).
 |---|---|
 | `users` | Accounts: email, name, role, password hash, Google sub, landlord code |
 | `rooms` | Listings: landlord, title, location, image, rent (pesewas), state, current hold |
-| `bookings` | Tenancy requests + lifecycle state, hold expiry, parties |
+| `bookings` | Tenancy requests + lifecycle state, hold expiry, parties, tenancy start/end |
 | `payments` | One row per payment attempt (method, state, amount) |
 | `payment_events` | Provider events by unique id — used for idempotency |
 | `agreements` | Versioned content hash + e-signature records per booking |
+| `notifications` | Tenant inbox; rent reminders are written here |
+| `rent_reminders` | Sent schedule per booking, unique `(booking_id, period_index)` |
 
 Money is always integer **minor units (pesewas)**. Timestamps are ISO 8601.
 Foreign keys are enforced; uniqueness on email is case-insensitive via a
@@ -68,6 +70,8 @@ landlord accepts  agreement_pending   room: on_request -> reserved
 tenant pays       signed -> payment_pending -> confirmed
                   room: reserved -> booked
                   agreement: both signed -> finalized
+                  tenancy_start_at = payment time
+                  tenancy_end_at   = start + months
 landlord rejects  rejected       room: -> available
 either cancels    cancelled      room: -> available
 ```
@@ -83,6 +87,23 @@ either cancels    cancelled      room: -> available
   provider adapter (Paystack/Flutterwave/MoMo) should emit these events via a
   webhook instead — the idempotency logic in `lib/core/payments.ts` is ready.
 
+## Rent countdown + reminders
+
+- `lib/core/dates.ts` breaks the remaining time into calendar months, weeks,
+  days, hours, minutes and seconds (`timeRemaining`, `formatTimeRemaining`).
+- `lib/core/tenancy.ts` derives the tenancy end and the reminder schedule:
+  `start + 3 months`, `+6`, `+9`, excluding the end date.
+- `/bookings` renders a live client countdown and progress bar for every
+  booking with tenancy dates.
+- `lib/server/notifications/rent-reminders.ts` sweeps due reminders and writes
+  them to `notifications` for the tenant. The reminder + notification insert is
+  one CTE, so concurrent sweeps cannot duplicate a message.
+- `GET /api/cron/rent-reminders` is the daily Vercel Cron target (08:00 UTC,
+  configured in `vercel.json`) and requires `CRON_SECRET`. `/bookings` also
+  sweeps the current tenant so local development works without cron.
+- Optional email delivery uses Resend when `RESEND_API_KEY` and
+  `REMINDER_FROM_EMAIL` are set; in-app delivery always works.
+
 ## Server actions
 
 | Action | Who | Effect |
@@ -92,6 +113,7 @@ either cancels    cancelled      room: -> available
 | `rejectBookingAction` | landlord | Releases the room |
 | `cancelBookingAction` | tenant/landlord | Releases the room |
 | `payBookingAction` | tenant | Simulated payment → confirmed tenancy |
+| `markNotificationsReadAction` | signed-in | Marks rent reminders as read |
 
 Used by:
 
@@ -111,16 +133,17 @@ enable it; see `AI.md` for models, settings and safety notes.
 ## Tests
 
 ```bash
-npm test            # 20 suites / 129 tests
+npm test            # 22 suites / 138 tests
 npm run typecheck
 npm run build
 ```
 
 Coverage includes: Postgres user/booking stores (PGlite), schema parity, the full
 request → accept → pay → confirm flow, double-booking protection, room release on
-cancel/reject, and RBAC rejections, plus AI input validation, prompt grounding,
-SSE parsing, inventory search (area/budget/bedrooms/category/amenities) and rate
-limiting, and all pure domain suites.
+cancel/reject, tenancy countdown math and the 3/6/9-month reminder schedule,
+reminder idempotency/backfill, RBAC rejections, plus AI input validation, prompt
+grounding, SSE parsing, inventory search (area/budget/bedrooms/category/amenities)
+and rate limiting, and all pure domain suites.
 
 ## Deployment
 

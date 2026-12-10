@@ -15,7 +15,8 @@ later wired to any persistence layer.
 | `workflows.ts` | Verification, room, booking, agreement and payment state machines |
 | `rbac.ts` | Role → action permission matrix |
 | `agreements.ts` | Agreement versions, approvals, e-signature evidence, tamper detection |
-| `dates.ts` | Month arithmetic with month-end clamping (move-in → expiry) |
+| `dates.ts` | Month arithmetic with month-end clamping, countdown breakdown formatting |
+| `tenancy.ts` | Tenancy end date + every-three-months reminder schedule |
 | `payments.ts` | Idempotent provider events, settlement ledger, receipt numbers/snapshots |
 | `booking.ts` | Atomic room holds, accept/reject/cancel, expiry, full booking lifecycle |
 
@@ -34,6 +35,11 @@ later wired to any persistence layer.
   move a payment backwards are rejected.
 - **Agreements finalize only when both parties sign**, and any tampering with the
   content invalidates the hash and blocks signing.
+- **Tenancy clock** — confirmation sets `tenancy_start_at`; the end is
+  `start + months` with month-end clamping. The countdown reports calendar
+  months/weeks/days, and reminders are scheduled every three months.
+- **Reminder idempotency** — each `(booking, 3-month period)` is sent once, even
+  if the cron sweeps repeatedly or two instances run concurrently.
 - **RBAC** — every role has an explicit allow-list; unlisted actions are denied.
 
 ## Pricing model (defaults)
@@ -67,8 +73,9 @@ npm run typecheck
 npm run build
 ```
 
-20 suites / 129 tests cover the domain modules above plus the Postgres adapters,
-the end-to-end booking service and the X-Pace AI layer (see `BACKEND.md`, `AI.md`).
+22 suites / 138 tests cover the domain modules above plus the Postgres adapters,
+the end-to-end booking service, tenancy reminders and the X-Pace AI layer (see
+`BACKEND.md`, `AI.md`).
 
 ## HTTP surface
 

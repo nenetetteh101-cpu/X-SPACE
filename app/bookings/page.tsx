@@ -3,6 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { AiChatLauncher } from "@/components/ai/ai-chat-launcher";
+import { RentCountdown } from "@/components/bookings/rent-countdown";
+import { RentReminderPanel } from "@/components/bookings/rent-reminder-panel";
 import { formatGhs } from "@/lib/core/money";
 import type { BookingState } from "@/lib/core/workflows";
 import {
@@ -17,6 +19,11 @@ import {
   listBookingsForUser,
   type BookingView,
 } from "@/lib/server/db/bookings-repo";
+import {
+  countUnreadNotifications,
+  listNotificationsForUser,
+} from "@/lib/server/db/notifications-repo";
+import { sendDueRentReminders } from "@/lib/server/notifications/rent-reminders";
 
 export const metadata: Metadata = {
   title: "My bookings · X-Pace",
@@ -94,7 +101,18 @@ export default async function BookingsPage({
 
   const query = await searchParams;
   const db = await getDb();
-  const bookings = await listBookingsForUser(db, user.id);
+
+  // The daily cron is the primary scheduler; this sweep makes reminders show up
+  // immediately in local development and on the tenant's first visit of the day.
+  if (user.role === "tenant") {
+    await sendDueRentReminders(db, new Date(), { userId: user.id });
+  }
+
+  const [bookings, notifications, unreadCount] = await Promise.all([
+    listBookingsForUser(db, user.id),
+    listNotificationsForUser(db, user.id),
+    countUnreadNotifications(db, user.id),
+  ]);
   const flashKey = Object.keys(FLASH).find((key) => query[key as keyof typeof query]);
 
   return (
@@ -139,6 +157,11 @@ export default async function BookingsPage({
             {FLASH[flashKey]}
           </p>
         ) : null}
+
+        <RentReminderPanel
+          notifications={notifications}
+          unreadCount={unreadCount}
+        />
 
         {bookings.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-border/70 bg-card/60 p-10 text-center">
@@ -223,6 +246,15 @@ function BookingRow({
           </p>
         </div>
       </div>
+
+      {booking.tenancyStartAt && booking.tenancyEndAt ? (
+        <div className="mt-4">
+          <RentCountdown
+            startsAt={booking.tenancyStartAt}
+            endsAt={booking.tenancyEndAt}
+          />
+        </div>
+      ) : null}
 
       {(canAccept || canPay || canCancel) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4">

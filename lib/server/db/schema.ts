@@ -39,16 +39,22 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
-  id              TEXT PRIMARY KEY,
-  room_id         TEXT NOT NULL REFERENCES rooms(id),
-  tenant_id       TEXT NOT NULL REFERENCES users(id),
-  landlord_id     TEXT NOT NULL REFERENCES users(id),
-  months          INTEGER NOT NULL,
-  state           TEXT NOT NULL,
-  requested_at    TEXT NOT NULL,
-  hold_expires_at TEXT NOT NULL,
-  updated_at      TEXT NOT NULL
+  id               TEXT PRIMARY KEY,
+  room_id          TEXT NOT NULL REFERENCES rooms(id),
+  tenant_id        TEXT NOT NULL REFERENCES users(id),
+  landlord_id      TEXT NOT NULL REFERENCES users(id),
+  months           INTEGER NOT NULL,
+  state            TEXT NOT NULL,
+  requested_at     TEXT NOT NULL,
+  hold_expires_at  TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  tenancy_start_at TEXT,
+  tenancy_end_at   TEXT
 );
+
+-- Older databases were created before the tenancy clock existed.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS tenancy_start_at TEXT;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS tenancy_end_at TEXT;
 
 CREATE TABLE IF NOT EXISTS payments (
   id           TEXT PRIMARY KEY,
@@ -78,6 +84,26 @@ CREATE TABLE IF NOT EXISTS agreements (
   updated_at   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type       TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  booking_id TEXT REFERENCES bookings(id) ON DELETE CASCADE,
+  read_at    TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rent_reminders (
+  id           TEXT PRIMARY KEY,
+  booking_id   TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+  period_index INTEGER NOT NULL,
+  due_at       TEXT NOT NULL,
+  sent_at      TEXT NOT NULL,
+  UNIQUE (booking_id, period_index)
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
 CREATE INDEX IF NOT EXISTS idx_rooms_state     ON rooms(state);
 CREATE INDEX IF NOT EXISTS idx_rooms_landlord  ON rooms(landlord_id);
@@ -85,4 +111,6 @@ CREATE INDEX IF NOT EXISTS idx_bookings_room   ON bookings(room_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_tenant ON bookings(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_landlord ON bookings(landlord_id);
 CREATE INDEX IF NOT EXISTS idx_payments_booking ON payments(booking_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_rent_reminders_booking ON rent_reminders(booking_id);
 `.trim();
