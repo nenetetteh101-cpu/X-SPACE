@@ -27,7 +27,7 @@ fails if they drift).
 
 | Table | Purpose |
 |---|---|
-| `users` | Accounts: email, name, role, password hash, Google sub, landlord code |
+| `users` | Accounts: email, name, role, password hash, Google sub, landlord code, Ghana Card + verification state |
 | `rooms` | Listings: landlord, title, location, image, rent (pesewas), state, current hold |
 | `bookings` | Tenancy requests + lifecycle state, hold expiry, parties, tenancy start/end |
 | `payments` | One row per payment attempt (method, state, amount) |
@@ -104,6 +104,27 @@ either cancels    cancelled      room: -> available
 - Optional email delivery uses Resend when `RESEND_API_KEY` and
   `REMINDER_FROM_EMAIL` are set; in-app delivery always works.
 
+## Landlord verification + posting
+
+Only verified landlords can publish homes.
+
+- `lib/core/verification.ts` normalises and validates Ghana Card numbers
+  (`GHA-XXXXXXXXX-X`), masks them for display, and drives the existing
+  `verificationMachine` (`unverified → pending → verified`).
+- `lib/server/verification/service.ts` runs the check. The provider call is
+  **simulated**: a well-formed card number and matching printed name are
+  auto-approved. Swap the auto-approval for an NIA/KYC result without touching
+  the persistence or UI.
+- Verification is stored on `users` (`ghana_card_number`,
+  `verification_state`, timestamps). A landlord code (`XPLD-YYYY-NNNNNN`) is
+  allocated on first verification.
+- `lib/server/listings/service.ts` gates on `role === "landlord"` **and**
+  `verification_state === "verified"`, validates the form in
+  `lib/core/listing.ts`, then inserts an `available` room.
+- Pages: `/landlord` (hub + portfolio), `/landlord/verify` (Ghana Card form),
+  `/landlord/post` (listing form). Direct visits to `/landlord/post` while
+  unverified redirect to the verification page.
+
 ## Server actions
 
 | Action | Who | Effect |
@@ -114,12 +135,17 @@ either cancels    cancelled      room: -> available
 | `cancelBookingAction` | tenant/landlord | Releases the room |
 | `payBookingAction` | tenant | Simulated payment → confirmed tenancy |
 | `markNotificationsReadAction` | signed-in | Marks rent reminders as read |
+| `verifyGhanaCardAction` | landlord | Validates + records Ghana Card verification |
+| `createListingAction` | verified landlord | Publishes a new `available` room |
 
 Used by:
 
 - `/homes/[id]` — room detail, price breakdown, tenancy length + request form.
 - `/bookings` — the signed-in user's bookings, with role-aware Accept/Reject/
   Cancel/Pay controls and status.
+- `/landlord` — landlord hub: verification status, portfolio and posted homes.
+- `/landlord/verify` — Ghana Card verification form.
+- `/landlord/post` — gated listing form for verified landlords.
 
 `POST /api/quote` remains available for quoting without a session.
 
@@ -133,7 +159,7 @@ enable it; see `AI.md` for models, settings and safety notes.
 ## Tests
 
 ```bash
-npm test            # 22 suites / 138 tests
+npm test            # 25 suites / 153 tests
 npm run typecheck
 npm run build
 ```
@@ -141,7 +167,8 @@ npm run build
 Coverage includes: Postgres user/booking stores (PGlite), schema parity, the full
 request → accept → pay → confirm flow, double-booking protection, room release on
 cancel/reject, tenancy countdown math and the 3/6/9-month reminder schedule,
-reminder idempotency/backfill, RBAC rejections, plus AI input validation, prompt
+reminder idempotency/backfill, Ghana Card validation + the landlord
+verification/posting gates, RBAC rejections, plus AI input validation, prompt
 grounding, SSE parsing, inventory search (area/budget/bedrooms/category/amenities)
 and rate limiting, and all pure domain suites.
 

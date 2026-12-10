@@ -38,6 +38,14 @@ export default async function DashboardPage() {
             >
               My bookings
             </Link>
+            {user.role === "landlord" ? (
+              <Link
+                href="/landlord"
+                className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Landlord hub
+              </Link>
+            ) : null}
             <span className="hidden text-sm text-muted-foreground sm:block">
               Hi, {firstName}
             </span>

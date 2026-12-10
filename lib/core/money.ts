@@ -39,3 +39,25 @@ export function formatGhs(amountMinor: Minor): string {
   const abs = Math.abs(amountMinor);
   return `${sign}${(abs / 100).toFixed(2)}`;
 }
+
+/**
+ * Parse a tenant/landlord-entered cedi amount into integer pesewas.
+ * Accepts "1,200", "GH₵ 1200.5" and "1200.50"; rejects negatives and >2 decimals.
+ */
+export function parseGhs(input: string): Minor {
+  const cleaned = input
+    .trim()
+    .replace(/^gh[₵c]?\s*/i, "")
+    .replace(/,/g, "");
+
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+    throw new RangeError("amount must be a positive cedi value with at most 2 decimals");
+  }
+
+  const [whole, fraction = ""] = cleaned.split(".");
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  if (!Number.isSafeInteger(minor)) {
+    throw new RangeError("amount is too large");
+  }
+  return minor;
+}

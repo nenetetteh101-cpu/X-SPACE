@@ -125,12 +125,22 @@ export default async function BookingsPage({
             </span>
             <span className="text-lg font-semibold tracking-tight">X-Pace</span>
           </Link>
-          <Link
-            href="/dashboard"
-            className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            Browse homes
-          </Link>
+          <nav className="flex items-center gap-4">
+            <Link
+              href="/dashboard"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Browse homes
+            </Link>
+            {user.role === "landlord" ? (
+              <Link
+                href="/landlord"
+                className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Landlord hub
+              </Link>
+            ) : null}
+          </nav>
         </div>
       </header>
 

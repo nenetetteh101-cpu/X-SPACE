@@ -107,6 +107,31 @@ describe("signupAction", () => {
     expect(stored[0].password_hash).not.toBe("secret123");
   });
 
+  it("sends new landlords to the landlord hub", async () => {
+    const { signupAction } = await loadActions();
+
+    let redirectTo: string | undefined;
+    try {
+      await signupAction(
+        {},
+        formData({
+          ...signupFields,
+          email: "landlord@example.com",
+          role: "landlord",
+        }),
+      );
+    } catch (error) {
+      redirectTo = catchRedirect(error);
+    }
+
+    expect(redirectTo).toBe("/landlord");
+    const stored = await db.query<{ role: string }>(
+      "SELECT role FROM users WHERE email = $1",
+      ["landlord@example.com"],
+    );
+    expect(stored[0]?.role).toBe("landlord");
+  });
+
   it("returns validation errors instead of redirecting", async () => {
     const { signupAction } = await loadActions();
 

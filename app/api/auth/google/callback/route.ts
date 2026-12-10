@@ -89,7 +89,11 @@ export async function GET(request: Request) {
       name: profile.name ?? profile.email.split("@")[0],
     });
 
-    const response = NextResponse.redirect(new URL("/dashboard", url.origin), 303);
+    const destination = user.role === "landlord" ? "/landlord" : "/dashboard";
+    const response = NextResponse.redirect(
+      new URL(destination, url.origin),
+      303,
+    );
     response.cookies.set(
       SESSION_COOKIE,
       createSessionTokenFor(user),

@@ -7,8 +7,14 @@ import {
   validateLogin,
   validateSignup,
 } from "@/lib/core/auth";
+import type { Role } from "@/lib/core/rbac";
 import { clearSession, createSession } from "./context";
 import { getAuthService } from "./instance";
+
+/** Landlords land on their hub so verification/posting is front and centre. */
+function homeFor(role: Role): string {
+  return role === "landlord" ? "/landlord" : "/dashboard";
+}
 
 export async function loginAction(
   _prevState: AuthFormState,
@@ -22,16 +28,18 @@ export async function loginAction(
     return { fieldErrors };
   }
 
+  let role: Role = "tenant";
   try {
     const auth = await getAuthService();
     const user = await auth.logIn({ email, password });
     await createSession(user);
+    role = user.role;
   } catch (error) {
     if (error instanceof AuthError) return { error: error.message };
     throw error;
   }
 
-  redirect("/dashboard");
+  redirect(homeFor(role));
 }
 
 export async function signupAction(
@@ -56,6 +64,7 @@ export async function signupAction(
     return { fieldErrors };
   }
 
+  let userRole: Role = "tenant";
   try {
     const auth = await getAuthService();
     const user = await auth.signUp({
@@ -66,12 +75,13 @@ export async function signupAction(
       role,
     });
     await createSession(user);
+    userRole = user.role;
   } catch (error) {
     if (error instanceof AuthError) return { error: error.message };
     throw error;
   }
 
-  redirect("/dashboard");
+  redirect(homeFor(userRole));
 }
 
 export async function logoutAction(): Promise<void> {

@@ -9,15 +9,25 @@ export const SCHEMA_SQL = `
 -- Money is stored as integer minor units (pesewas). Timestamps are ISO 8601.
 
 CREATE TABLE IF NOT EXISTS users (
-  id            TEXT PRIMARY KEY,
-  email         TEXT NOT NULL,
-  name          TEXT NOT NULL,
-  role          TEXT NOT NULL DEFAULT 'tenant',
-  password_hash TEXT,
-  google_sub    TEXT UNIQUE,
-  landlord_code TEXT UNIQUE,
-  created_at    TEXT NOT NULL
+  id                        TEXT PRIMARY KEY,
+  email                     TEXT NOT NULL,
+  name                      TEXT NOT NULL,
+  role                      TEXT NOT NULL DEFAULT 'tenant',
+  password_hash             TEXT,
+  google_sub                TEXT UNIQUE,
+  landlord_code             TEXT UNIQUE,
+  ghana_card_number         TEXT,
+  verification_state        TEXT NOT NULL DEFAULT 'unverified',
+  verification_submitted_at TEXT,
+  verification_verified_at  TEXT,
+  created_at                TEXT NOT NULL
 );
+
+-- Older databases were created before Ghana Card verification existed.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ghana_card_number TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_state TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_submitted_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_verified_at TEXT;
 
 CREATE TABLE IF NOT EXISTS rooms (
   id                  TEXT PRIMARY KEY,

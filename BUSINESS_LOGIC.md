@@ -8,8 +8,10 @@ later wired to any persistence layer.
 
 | Module | Responsibility |
 |---|---|
-| `money.ts` | Integer minor units (pesewas), basis-point math, rounding, formatting |
+| `money.ts` | Integer minor units (pesewas), basis-point math, rounding, parsing/formatting |
 | `pricing.ts` | Single source of truth for every amount in a transaction |
+| `verification.ts` | Ghana Card normalisation/validation, masking, verification transitions |
+| `listing.ts` | Listing form validation, categories, Ghana regions, stock-photo fallback |
 | `landlord-code.ts` | `XPLD-YYYY-NNNNNN` codes: format, validate, collision-safe allocation |
 | `state-machine.ts` | Tiny finite-state-machine engine (illegal transitions throw) |
 | `workflows.ts` | Verification, room, booking, agreement and payment state machines |
@@ -40,6 +42,12 @@ later wired to any persistence layer.
   months/weeks/days, and reminders are scheduled every three months.
 - **Reminder idempotency** — each `(booking, 3-month period)` is sent once, even
   if the cron sweeps repeatedly or two instances run concurrently.
+- **Verified landlords only** — posting requires `role === "landlord"` and a
+  verified Ghana Card. The verification flow follows
+  `unverified → pending → verified`; the card number is normalised and masked.
+- **Listing validation is pure** — title, description, category, region, rent,
+  beds and baths are validated before any SQL runs; blank photos fall back to a
+  categorised stock image.
 - **RBAC** — every role has an explicit allow-list; unlisted actions are denied.
 
 ## Pricing model (defaults)
@@ -73,9 +81,9 @@ npm run typecheck
 npm run build
 ```
 
-22 suites / 138 tests cover the domain modules above plus the Postgres adapters,
-the end-to-end booking service, tenancy reminders and the X-Pace AI layer (see
-`BACKEND.md`, `AI.md`).
+25 suites / 153 tests cover the domain modules above plus the Postgres adapters,
+the end-to-end booking service, tenancy reminders, landlord verification/posting
+and the X-Pace AI layer (see `BACKEND.md`, `AI.md`).
 
 ## HTTP surface
 
@@ -93,9 +101,13 @@ the end-to-end booking service, tenancy reminders and the X-Pace AI layer (see
   `requestBookingAction`, `acceptBookingAction`, `rejectBookingAction`,
   `cancelBookingAction`, `payBookingAction` — used by `/homes/[id]` and
   `/bookings` (see `BACKEND.md`).
+- Server actions in `lib/server/landlord/actions.ts`:
+  `verifyGhanaCardAction`, `createListingAction` — used by `/landlord/verify`
+  and `/landlord/post`.
 
 ## Not built yet (next)
 
-- Ghana Card verification provider adapter (verification machine is ready).
+- Real Ghana Card (NIA/KYC) provider adapter — the machine, storage and UI are
+  ready; only the simulated approval needs replacing.
 - Payment/escrow partner adapter (the current payment step is simulated) and the
   notifications queue (email/SMS).

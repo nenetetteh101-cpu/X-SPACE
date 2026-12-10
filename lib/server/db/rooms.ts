@@ -91,6 +91,59 @@ export async function listRoomsByLandlord(
   return rows.map(rowToRoom);
 }
 
+/** A room row created by a verified landlord from the posting form. */
+export interface NewRoom {
+  id: string;
+  landlordId: string;
+  title: string;
+  description: string;
+  category: string;
+  location: string;
+  region: string;
+  imageUrl: string;
+  imageAlt: string;
+  monthlyRentMinor: number;
+  beds: number;
+  baths: number;
+  createdAt: string;
+}
+
+/** Inserts a listing in the `available` state so tenants can request it. */
+export async function createRoom(db: Db, room: NewRoom): Promise<void> {
+  await db.query(
+    `INSERT INTO rooms
+       (id, landlord_id, title, description, category, location, region,
+        image_url, image_alt, monthly_rent_minor, beds, baths, state, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'available', $13)`,
+    [
+      room.id,
+      room.landlordId,
+      room.title,
+      room.description,
+      room.category,
+      room.location,
+      room.region,
+      room.imageUrl,
+      room.imageAlt,
+      room.monthlyRentMinor,
+      room.beds,
+      room.baths,
+      room.createdAt,
+    ],
+  );
+}
+
+export async function countRoomsByLandlord(
+  db: Db,
+  landlordId: string,
+): Promise<number> {
+  const rows = await db.query<{ c: string | number }>(
+    "SELECT COUNT(*) AS c FROM rooms WHERE landlord_id = $1",
+    [landlordId],
+  );
+  return rows[0] ? Number(rows[0].c) : 0;
+}
+
 export interface RoomSearch {
   /** Matches location, region or title (case-insensitive substring). */
   location?: string;

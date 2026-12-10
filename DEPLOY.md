@@ -94,7 +94,24 @@ curl -H "Authorization: Bearer $CRON_SECRET" \
   https://<your-vercel-domain>/api/cron/rent-reminders
 ```
 
-## 6. Google sign-in (optional)
+## 6. Landlord verification and posting
+
+Landlord accounts must verify a Ghana Card before they can publish homes.
+
+- `/landlord` — portfolio, verification status, posted homes.
+- `/landlord/verify` — submit a Ghana Card number (`GHA-123456789-0`). The
+  provider step is **simulated** in this build: a well-formed number and name
+  are auto-approved. Replace the approval in
+  `lib/server/verification/service.ts` with an NIA/KYC call when available.
+- `/landlord/post` — listing form, only reachable once verified.
+
+Verification state and the card number live on `users`
+(`verification_state`, `ghana_card_number`, timestamps); a landlord code is
+allocated on first verification. The bundled schema adds these columns (and an
+`ALTER TABLE` for existing databases), so `npm run db:push` upgrades an existing
+Neon database in place.
+
+## 7. Google sign-in (optional)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials),
    create an **OAuth client ID → Web application**.
@@ -105,7 +122,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" \
 4. Without credentials, production shows a "not configured" notice; it never
    fakes a login in production.
 
-## 7. Local development
+## 8. Local development
 
 ```bash
 # .env.local
@@ -117,7 +134,7 @@ NVIDIA_API_KEY=...
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 22 suites / 138 tests (PGlite, no network)
+npm test           # 25 suites / 153 tests (PGlite, no network)
 npm run typecheck
 npm run build
 ```

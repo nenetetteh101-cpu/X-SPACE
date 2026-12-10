@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyBps, formatGhs } from "../money";
+import { applyBps, formatGhs, parseGhs } from "../money";
 
 describe("money", () => {
   it("applies basis points", () => {
@@ -30,5 +30,17 @@ describe("money", () => {
     expect(formatGhs(0)).toBe("0.00");
     expect(formatGhs(-1_250)).toBe("-12.50");
     expect(() => formatGhs(1.1)).toThrow(RangeError);
+  });
+
+  it("parses cedi input into minor units", () => {
+    expect(parseGhs("1200")).toBe(120_000);
+    expect(parseGhs("1,200.5")).toBe(120_050);
+    expect(parseGhs("GH₵ 1200.50")).toBe(120_050);
+    expect(parseGhs(" 99 ")).toBe(9_900);
+
+    expect(() => parseGhs("")).toThrow(RangeError);
+    expect(() => parseGhs("-100")).toThrow(RangeError);
+    expect(() => parseGhs("12.345")).toThrow(RangeError);
+    expect(() => parseGhs("abc")).toThrow(RangeError);
   });
 });
